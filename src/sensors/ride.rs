@@ -50,6 +50,11 @@ const NAMES: [(u32, &str); 11] = [
 /// Paddles seldom rest exactly in the middle, so this much is ignored.
 const DEAD: f32 = 0.25;
 
+/// How far a paddle is pushed one way, beginning gently where the dead zone ends.
+fn live(push: f32) -> f32 {
+    ((push - DEAD) / (1.0 - DEAD)).max(0.0)
+}
+
 /// What is pressed at one moment.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Pressed {
@@ -85,16 +90,14 @@ impl RideButtons {
     /// Steering, by pushing the paddles out: from -1 for the left one to 1 for
     /// the right one.
     pub fn steer(&self) -> f32 {
-        let [left, right] = self
-            .now
-            .paddles
-            .map(|push| ((push - DEAD) / (1.0 - DEAD)).max(0.0));
+        let [left, right] = self.now.paddles.map(live);
         right - left
     }
 
-    /// Whether a paddle is pushed in.
-    pub fn brakes(&self) -> bool {
-        self.now.paddles.iter().any(|push| *push < -DEAD)
+    /// Braking, by pushing a paddle in: from 0 to 1. The hardest push counts.
+    pub fn brake(&self) -> f32 {
+        let [left, right] = self.now.paddles.map(|push| live(-push));
+        left.max(right)
     }
 
     /// The names of what is pressed, to see that it works.
@@ -309,17 +312,19 @@ mod tests {
                 buttons: 0,
                 paddles: [left, right],
             });
-            (ride.steer(), ride.brakes())
+            (ride.steer(), ride.brake())
         };
         // They have a dead zone.
-        assert_eq!(push(0.2, -0.2), (0.0, false));
-        assert_eq!(push(1.0, 0.0), (-1.0, false));
-        assert_eq!(push(0.0, 1.0), (1.0, false));
+        assert_eq!(push(0.2, -0.2), (0.0, 0.0));
+        assert_eq!(push(1.0, 0.0), (-1.0, 0.0));
+        assert_eq!(push(0.0, 1.0), (1.0, 0.0));
         assert!((0.3..0.4).contains(&push(0.0, 0.5).0));
-        assert_eq!(push(-1.0, 0.0), (0.0, true));
-        assert_eq!(push(0.0, -1.0), (0.0, true));
+        assert_eq!(push(-1.0, 0.0), (0.0, 1.0));
+        assert_eq!(push(0.0, -1.0), (0.0, 1.0));
+        assert!((0.3..0.4).contains(&push(-0.5, 0.0).1));
+        assert_eq!(push(-0.5, -1.0), (0.0, 1.0));
         // Steering while braking.
-        assert_eq!(push(1.0, -1.0), (-1.0, true));
+        assert_eq!(push(1.0, -1.0), (-1.0, 1.0));
     }
 
     #[test]

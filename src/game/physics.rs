@@ -61,19 +61,24 @@ pub fn wanted_speed(cadence: Option<f32>, power: Option<f32>, gear: usize, grade
     }
 }
 
+/// How much a full brake slows the bike, in m/s².
+const HARDEST_BRAKING: f32 = 7.0;
+
 /// Moves the speed towards what the rider is pedalling for. The bike picks up
 /// speed fairly quickly, but rolls on when the rider stops, though not for long
-/// on an uphill.
-pub fn step_speed(speed: f32, wanted: f32, grade: f32, braking: bool, seconds: f32) -> f32 {
-    if braking {
-        return (speed - 7.0 * seconds).max(0.0);
-    }
+/// on an uphill. `brake` goes from 0 to 1: a light one makes the bike a bit
+/// slower than the pedalling asks for, and a full one stops it.
+pub fn step_speed(speed: f32, wanted: f32, grade: f32, brake: f32, seconds: f32) -> f32 {
     let time_constant = if wanted > speed {
         0.9
     } else {
         2.5 / (1.0 + 25.0 * grade.max(0.0))
     };
-    let next = speed + (wanted - speed) * (1.0 - (-seconds / time_constant).exp());
+    let mut change = (wanted - speed) * (1.0 - (-seconds / time_constant).exp());
+    if change > 0.0 {
+        change *= 1.0 - brake;
+    }
+    let next = (speed + change - HARDEST_BRAKING * brake * seconds).max(0.0);
     if wanted < 0.01 && next < 0.2 {
         0.0
     } else {
@@ -121,6 +126,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_light_brake_slows_a_little() {
+        // The speed it settles at, while still pedalling for 7 m/s.
+        let settled = |brake: f32| {
+            (0..1200).fold(7.0, |speed, _| {
+                step_speed(speed, 7.0, 0.0, brake, 1.0 / 60.0)
+            })
+        };
+        assert!((settled(0.0) - 7.0).abs() < 0.01);
+        assert!((5.0..6.8).contains(&settled(0.1)), "{}", settled(0.1));
+        assert!((1.0..settled(0.1)).contains(&settled(0.3)));
+        assert_eq!(settled(1.0), 0.0);
+        // And a harder one also stops it sooner.
+        let after = |brake| step_speed(7.0, 0.0, 0.0, brake, 0.3);
+        assert!(after(1.0) < after(0.5) && after(0.5) < after(0.0));
+    }
+
+    #[test]
     fn faster_pedalling_and_higher_gears_are_faster_and_harder() {
         for gear in 1..GEARS.len() {
             assert!(speed_from_cadence(80.0, gear) > speed_from_cadence(80.0, gear - 1));
@@ -160,14 +182,14 @@ mod tests {
     fn speed_follows_the_rider() {
         let mut speed = 0.0;
         for _ in 0..300 {
-            speed = step_speed(speed, 7.0, 0.0, false, 1.0 / 60.0);
+            speed = step_speed(speed, 7.0, 0.0, 0.0, 1.0 / 60.0);
         }
         assert!((speed - 7.0).abs() < 0.1);
-        let rolling = step_speed(speed, 0.0, 0.0, false, 0.5);
-        let braking = step_speed(speed, 0.0, 0.0, true, 0.5);
+        let rolling = step_speed(speed, 0.0, 0.0, 0.0, 0.5);
+        let braking = step_speed(speed, 0.0, 0.0, 1.0, 0.5);
         assert!(braking < rolling && rolling < speed);
         for _ in 0..1200 {
-            speed = step_speed(speed, 0.0, 0.0, false, 1.0 / 60.0);
+            speed = step_speed(speed, 0.0, 0.0, 0.0, 1.0 / 60.0);
         }
         assert_eq!(speed, 0.0);
     }
@@ -225,6 +247,6 @@ mod tests {
 
     #[test]
     fn stops_sooner_on_an_uphill() {
-        assert!(step_speed(6.0, 0.0, 0.06, false, 0.5) < step_speed(6.0, 0.0, 0.0, false, 0.5));
+        assert!(step_speed(6.0, 0.0, 0.06, 0.0, 0.5) < step_speed(6.0, 0.0, 0.0, 0.0, 0.5));
     }
 }

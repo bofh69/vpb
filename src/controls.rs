@@ -20,7 +20,8 @@ pub struct Controls {
     pub steer: f32,
     /// From -1 for slower to 1 for faster, for riders without sensors.
     pub cadence: f32,
-    pub brake: bool,
+    /// From 0 to 1, as hard as it goes.
+    pub brake: f32,
     pub shift_up: bool,
     pub shift_down: bool,
     pub throw: bool,
@@ -66,12 +67,14 @@ pub fn read(
     let mut steer =
         held([KeyCode::ArrowRight, KeyCode::KeyD]) - held([KeyCode::ArrowLeft, KeyCode::KeyA]);
     let mut cadence = held([KeyCode::KeyW; 2]) - held([KeyCode::KeyS; 2]);
-    let mut brake = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
+    let mut brake = held([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
     let mut furthest = [0.0_f32; 4];
     for pad in &pads {
         steer += live(pad.left_stick().x) + pad.dpad().x;
         cadence += live(pad.right_stick().y);
-        brake |= pad.any_pressed([Button::LeftTrigger2, Button::East]);
+        brake = brake
+            .max(live(pad.get(Button::LeftTrigger2).unwrap_or(0.0)))
+            .max(f32::from(pad.pressed(Button::East)));
         for (furthest, push) in furthest.iter_mut().zip(directions(pad.left_stick())) {
             *furthest = furthest.max(push);
         }
@@ -81,7 +84,7 @@ pub fn read(
     let ride_held = |button: u32| f32::from(ride.held(button));
     steer += ride_held(ride::RIGHT) - ride_held(ride::LEFT) + ride.steer();
     cadence += ride_held(ride::UP) - ride_held(ride::DOWN);
-    brake |= ride.brakes();
+    brake = brake.max(ride.brake());
 
     let mut stick = [false; 4];
     for i in 0..4 {
@@ -92,7 +95,7 @@ pub fn read(
     *controls = Controls {
         steer: steer.clamp(-1.0, 1.0),
         cadence: cadence.clamp(-1.0, 1.0),
-        brake,
+        brake: brake.clamp(0.0, 1.0),
         shift_up: keys.just_pressed(KeyCode::ArrowUp)
             || pad_pressed(Button::RightTrigger)
             || ride_pressed(ride::RIGHT_SHIFTERS),
@@ -222,9 +225,20 @@ mod tests {
     #[test]
     fn brakes_while_held() {
         let mut pad = Pad::new();
-        assert!(pad.button(GamepadButton::LeftTrigger2, 1.0).brake);
-        assert!(pad.update().brake);
-        assert!(!pad.button(GamepadButton::LeftTrigger2, 0.0).brake);
+        for button in [GamepadButton::LeftTrigger2, GamepadButton::East] {
+            assert_eq!(pad.button(button, 1.0).brake, 1.0);
+            assert_eq!(pad.update().brake, 1.0);
+            assert_eq!(pad.button(button, 0.0).brake, 0.0);
+        }
+    }
+
+    #[test]
+    fn the_trigger_brakes_gradually() {
+        let mut pad = Pad::new();
+        let light = pad.button(GamepadButton::LeftTrigger2, 0.3).brake;
+        let half = pad.button(GamepadButton::LeftTrigger2, 0.6).brake;
+        assert!(0.0 < light && light < half && half < 1.0, "{light} {half}");
+        assert_eq!(pad.button(GamepadButton::LeftTrigger2, 0.1).brake, 0.0);
     }
 
     #[test]
@@ -255,7 +269,7 @@ mod tests {
             (0x400, |c| c.throw && !c.choose),
             (0x4000, |c| c.throw && !c.choose),
             (ride::Y, |c| c.throw_hard && !c.throw),
-            (ride::B, |c| c.pause && c.back && !c.brake),
+            (ride::B, |c| c.pause && c.back && c.brake == 0.0),
             (0x100, |c| c.shift_down && !c.down),
             (0x200, |c| c.shift_down && !c.down),
             (0x1000, |c| c.shift_up && !c.up),
@@ -272,11 +286,13 @@ mod tests {
         }
         for paddles in [[-1.0, 0.0], [0.0, -1.0]] {
             let (first, held) = press(0, paddles);
-            assert!(first.brake && held.brake && held.steer == 0.0);
+            assert_eq!((first.brake, held.brake, held.steer), (1.0, 1.0, 0.0));
         }
         assert_eq!(press(ride::LEFT, [0.0; 2]).1.steer, -1.0);
         assert_eq!(press(0, [1.0, 0.0]).1.steer, -1.0);
-        assert!(!press(0, [1.0, 0.0]).1.brake);
+        assert_eq!(press(0, [1.0, 0.0]).1.brake, 0.0);
+        let light = press(0, [-0.5, 0.0]).1.brake;
+        assert!((0.3..0.4).contains(&light), "{light}");
         assert_eq!(press(0, [0.0, 1.0]).1.steer, 1.0);
     }
 
@@ -289,6 +305,6 @@ mod tests {
         pad.0.insert_resource(keys);
         let controls = pad.update();
         assert_eq!(controls.steer, -1.0);
-        assert!(controls.brake);
+        assert_eq!(controls.brake, 1.0);
     }
 }

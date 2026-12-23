@@ -105,7 +105,7 @@ the goal at night is celebrated with fireworks.
 | Up / Down | RB / LB | Right / left shifters | Shift up / down |
 | Space | A or RT | Z or the bolts | Throw a paper to the left |
 | E | X | Y | Throw hard, at a window |
-| Shift | LT or B | Paddles inwards | Brake |
+| Shift | LT (gradual) or B | Paddles inwards (gradual) | Brake |
 | Esc or P | Start | B | Pause |
 | W / S | Right stick | Up / down | Pedal faster / slower, only without a trainer or sensor |
 
