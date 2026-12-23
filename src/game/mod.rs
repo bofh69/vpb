@@ -46,6 +46,10 @@ const START_LIVES: u32 = 4;
 const CRASH_COST: u32 = 200;
 const CRASH_SECONDS: f32 = 1.6;
 const SAFE_SECONDS: f32 = 2.5;
+/// How much a press on a shifter changes the power in ERG mode.
+const INTENSITY_STEP: f32 = 0.05;
+/// It takes about this many seconds to get used to another cadence.
+const HABIT_SECONDS: f32 = 20.0;
 const STEER_SPEED: f32 = 5.5;
 /// Load on the trainer while the game is paused, in watts.
 const PAUSE_LOAD: i16 = 40;
@@ -113,6 +117,17 @@ impl Round {
     /// The power the workout asks for, in watts.
     pub fn target(&self, effort: Option<f32>) -> Option<f32> {
         Some(effort? * self.settings.ftp as f32 * self.effort())
+    }
+
+    /// The power for ERG mode, in watts.
+    pub fn erg_power(&self, effort: Option<f32>) -> f32 {
+        self.target(effort)
+            .unwrap_or(self.settings.erg_power as f32)
+    }
+
+    /// Whether the trainer is to hold a steady power. That takes a trainer.
+    pub fn is_erg(&self, sensors: &Sensors) -> bool {
+        self.settings.erg && sensors.slot(Slot::Trainer).is_some()
     }
 
     pub fn subscriber_count(&self) -> usize {
@@ -191,6 +206,10 @@ pub struct Rider {
     pub cadence: f32,
     /// Index into `physics::GEARS`.
     pub gear: usize,
+    /// What the shifters change in ERG mode: a share of the power asked for.
+    pub intensity: f32,
+    /// The cadence the rider keeps when not in a hurry.
+    usual_cadence: f32,
     /// Seconds left of lying on the ground.
     pub crashed: f32,
     /// Seconds left of not being able to crash again.
@@ -208,6 +227,8 @@ impl Default for Rider {
             speed: 0.0,
             cadence: 0.0,
             gear: physics::FIRST_GEAR,
+            intensity: 1.0,
+            usual_cadence: 80.0,
             crashed: 0.0,
             safe: 0.0,
             lean: 0.0,
@@ -386,6 +407,8 @@ fn start_day(
         .with_scale(Vec3::splat(bike::SIZE));
     *rider = Rider {
         gear: rider.gear,
+        intensity: rider.intensity,
+        usual_cadence: rider.usual_cadence,
         keyboard_cadence: rider.keyboard_cadence,
         ..default()
     };
@@ -418,15 +441,19 @@ fn ride(
     let seconds = time.delta_secs();
     let (mut rider, mut transform) = rider.into_inner();
 
-    let gear = if controls.shift_up {
-        (rider.gear + 1).min(physics::GEARS.len() - 1)
-    } else if controls.shift_down {
-        rider.gear.saturating_sub(1)
+    let erg = round.is_erg(&sensors);
+    let shift = i32::from(controls.shift_up) - i32::from(controls.shift_down);
+    let before = (rider.gear, rider.intensity);
+    if erg {
+        let steps = (rider.intensity / INTENSITY_STEP).round() + shift as f32;
+        rider.intensity = (steps * INTENSITY_STEP).clamp(0.5, 1.5);
     } else {
-        rider.gear
-    };
-    if gear != rider.gear {
-        rider.gear = gear;
+        rider.gear = rider
+            .gear
+            .saturating_add_signed(shift as isize)
+            .min(physics::GEARS.len() - 1);
+    }
+    if shift != 0 && before != (rider.gear, rider.intensity) {
         sound(&mut commands, &art.shift);
     }
 
@@ -438,13 +465,22 @@ fn ride(
         (Some(rider.keyboard_cadence), None)
     };
 
+    let grade = terrain.grade(transform.translation.z);
+    let effort = terrain.effort(transform.translation.z);
+    let watts = round.erg_power(effort) * rider.intensity;
+
     // Lying on the ground.
     rider.safe = (rider.safe - seconds).max(0.0);
     if rider.crashed > 0.0 {
         rider.crashed -= seconds;
         rider.speed = 0.0;
         rider.cadence = 0.0;
-        sensors.set_load(Some(PAUSE_LOAD));
+        // In ERG mode, the workout goes on.
+        sensors.set_load(Some(if erg {
+            physics::erg_load(watts, cadence)
+        } else {
+            PAUSE_LOAD
+        }));
         let fallen = (CRASH_SECONDS - rider.crashed).min(0.25) / 0.25;
         transform.rotation = rider.pitch * Quat::from_rotation_z(-1.4 * fallen);
         if rider.crashed <= 0.0 {
@@ -454,15 +490,31 @@ fn ride(
         return;
     }
 
-    let grade = terrain.grade(transform.translation.z);
-    sensors.set_load(Some(physics::trainer_load(
-        cadence,
-        rider.gear,
-        grade,
-        round.effort(),
-        round.target(terrain.effort(transform.translation.z)),
-    )));
-    let wanted = physics::wanted_speed(cadence, power, rider.gear, grade);
+    let wanted = if erg {
+        sensors.set_load(Some(physics::erg_load(watts, cadence)));
+        // Hurrying away from a dog does not become a habit.
+        if let Some(cadence) = cadence.filter(|cadence| *cadence > 45.0)
+            && day.chase.is_none()
+        {
+            let share = 1.0 - (-seconds / HABIT_SECONDS).exp();
+            rider.usual_cadence += (cadence - rider.usual_cadence) * share;
+        }
+        // Without a cadence sensor, any power means that the rider pedals.
+        let cadence = match (cadence, power) {
+            (None, Some(power)) if power > 0.0 => None,
+            (cadence, _) => Some(cadence.unwrap_or(0.0)),
+        };
+        physics::erg_speed(watts, grade, cadence, rider.usual_cadence)
+    } else {
+        sensors.set_load(Some(physics::trainer_load(
+            cadence,
+            rider.gear,
+            grade,
+            round.effort(),
+            round.target(effort),
+        )));
+        physics::wanted_speed(cadence, power, rider.gear, grade)
+    };
     rider.speed = physics::step_speed(rider.speed, wanted, grade, controls.brake, seconds);
     // Without a cadence sensor, let the legs turn at a pace that fits the speed.
     rider.cadence = cadence.unwrap_or_else(|| {
@@ -826,6 +878,15 @@ mod tests {
         assert!(Terrain::tiles_per_day(houses) * DAYS.len() >= round.profile.len());
         assert_eq!(round.target(Some(0.7)), Some(140.0));
         assert_eq!(Round::default().subscribers.len(), HOUSES);
+    }
+
+    #[test]
+    fn erg_power_comes_from_the_workout_or_the_menu() {
+        let mut round = Round::default();
+        round.settings.ftp = 250;
+        round.settings.erg_power = 130;
+        assert_eq!(round.erg_power(Some(0.8)), 200.0);
+        assert_eq!(round.erg_power(None), 130.0);
     }
 
     #[test]

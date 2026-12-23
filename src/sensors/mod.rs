@@ -4,6 +4,7 @@ mod ble;
 pub mod decode;
 pub mod dircon;
 pub mod fake;
+pub mod ride;
 mod worker;
 
 use std::{
@@ -15,7 +16,9 @@ use std::{
 use bevy::prelude::*;
 use tokio::sync::mpsc;
 
+use crate::controls;
 use decode::Reading;
+use ride::{Pressed, RideButtons};
 
 /// A characteristic's short UUID and its value.
 type Notification = (u16, Vec<u8>);
@@ -72,6 +75,8 @@ enum Event {
     Found(DeviceInfo),
     State(DeviceId, ConnectionState),
     Reading(DeviceId, Reading),
+    /// From the Zwift Ride.
+    Buttons(Pressed),
     Problem(String),
 }
 
@@ -90,10 +95,18 @@ pub enum Slot {
     Power,
     Cadence,
     HeartRate,
+    /// A Zwift Ride's buttons.
+    Buttons,
 }
 
 impl Slot {
-    pub const ALL: [Self; 4] = [Self::Trainer, Self::Power, Self::Cadence, Self::HeartRate];
+    pub const ALL: [Self; 5] = [
+        Self::Trainer,
+        Self::Power,
+        Self::Cadence,
+        Self::HeartRate,
+        Self::Buttons,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -101,6 +114,7 @@ impl Slot {
             Self::Power => "Power",
             Self::Cadence => "Cadence",
             Self::HeartRate => "Heart rate",
+            Self::Buttons => "Zwift Ride",
         }
     }
 
@@ -115,6 +129,7 @@ impl Slot {
                 decode::FITNESS_MACHINE,
             ],
             Self::HeartRate => &[decode::HEART_RATE],
+            Self::Buttons => &[ride::CONTROLLER],
         };
         services
             .iter()
@@ -135,7 +150,9 @@ pub struct Sensors {
     events: Mutex<std_mpsc::Receiver<Event>>,
     thread: Option<JoinHandle<()>>,
     pub devices: BTreeMap<DeviceId, Device>,
-    slots: [Option<DeviceId>; 4],
+    slots: [Option<DeviceId>; Slot::ALL.len()],
+    /// What has been pressed since the last frame, in order.
+    presses: Vec<Pressed>,
     load: Load,
     /// The latest thing that went wrong.
     pub problem: Option<String>,
@@ -171,6 +188,7 @@ impl Default for Sensors {
             thread: Some(thread),
             devices: BTreeMap::new(),
             slots: Default::default(),
+            presses: Vec::new(),
             load: Load::default(),
             problem: None,
             revision: 0,
@@ -207,6 +225,10 @@ impl Sensors {
                     }
                     continue;
                 }
+                Event::Buttons(pressed) => {
+                    self.presses.push(pressed);
+                    continue;
+                }
                 Event::Found(info) => {
                     info!("found {} over {}", info.name, info.via.label());
                     self.devices.insert(
@@ -223,6 +245,10 @@ impl Sensors {
                         info!("{}: {state:?}", device.info.name);
                         if state != ConnectionState::Connected {
                             device.reading = Reading::default();
+                            if device.info.services.contains(&ride::CONTROLLER) {
+                                // Nothing may stay pressed.
+                                self.presses.push(Pressed::default());
+                            }
                         }
                         device.state = state;
                     }
@@ -318,8 +344,16 @@ impl Drop for Sensors {
 
 pub fn plugin(app: &mut App) {
     app.init_resource::<Sensors>()
-        .add_systems(PreUpdate, |mut sensors: ResMut<Sensors>| sensors.poll())
+        .init_resource::<RideButtons>()
+        .add_systems(PreUpdate, poll.before(controls::read))
         .add_systems(Last, shut_down);
+}
+
+fn poll(mut sensors: ResMut<Sensors>, mut buttons: ResMut<RideButtons>) {
+    sensors.poll();
+    for pressed in sensors.presses.drain(..) {
+        buttons.update(pressed);
+    }
 }
 
 fn shut_down(mut exits: MessageReader<AppExit>, mut sensors: ResMut<Sensors>) {

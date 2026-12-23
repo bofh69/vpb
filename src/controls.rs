@@ -1,6 +1,8 @@
-//! What the player wants, from the keyboard and any game controllers.
+//! What the player wants, from the keyboard, game controllers and a Zwift Ride.
 
 use bevy::{input::InputSystems, prelude::*};
+
+use crate::sensors::ride::{self, RideButtons};
 
 /// How far a stick is pushed to count as a press in the menus, and how far back
 /// it must come before the next one.
@@ -36,6 +38,7 @@ pub struct Controls {
 
 pub fn plugin(app: &mut App) {
     app.init_resource::<Controls>()
+        .init_resource::<RideButtons>()
         .add_systems(PreUpdate, read.after(InputSystems));
 }
 
@@ -52,6 +55,7 @@ fn directions(stick: Vec2) -> [f32; 4] {
 pub fn read(
     keys: Res<ButtonInput<KeyCode>>,
     pads: Query<&Gamepad>,
+    mut ride: ResMut<RideButtons>,
     mut controls: ResMut<Controls>,
     mut pushed: Local<[bool; 4]>,
 ) {
@@ -72,6 +76,13 @@ pub fn read(
             *furthest = furthest.max(push);
         }
     }
+    let new = ride.take_new();
+    let ride_pressed = |buttons: u32| new & buttons != 0;
+    let ride_held = |button: u32| f32::from(ride.held(button));
+    steer += ride_held(ride::RIGHT) - ride_held(ride::LEFT) + ride.paddles();
+    cadence += ride_held(ride::UP) - ride_held(ride::DOWN);
+    brake |= ride.held(ride::B);
+
     let mut stick = [false; 4];
     for i in 0..4 {
         stick[i] = furthest[i] > PUSHED && !pushed[i];
@@ -82,23 +93,45 @@ pub fn read(
         steer: steer.clamp(-1.0, 1.0),
         cadence: cadence.clamp(-1.0, 1.0),
         brake,
-        shift_up: keys.just_pressed(KeyCode::ArrowUp) || pad_pressed(Button::RightTrigger),
-        shift_down: keys.just_pressed(KeyCode::ArrowDown) || pad_pressed(Button::LeftTrigger),
+        shift_up: keys.just_pressed(KeyCode::ArrowUp)
+            || pad_pressed(Button::RightTrigger)
+            || ride_pressed(ride::RIGHT_SHIFTERS),
+        shift_down: keys.just_pressed(KeyCode::ArrowDown)
+            || pad_pressed(Button::LeftTrigger)
+            || ride_pressed(ride::LEFT_SHIFTERS),
         throw: keys.just_pressed(KeyCode::Space)
             || pad_pressed(Button::South)
-            || pad_pressed(Button::RightTrigger2),
-        throw_hard: keys.just_pressed(KeyCode::KeyE) || pad_pressed(Button::West),
+            || pad_pressed(Button::RightTrigger2)
+            || ride_pressed(ride::A | ride::BOLTS),
+        throw_hard: keys.just_pressed(KeyCode::KeyE)
+            || pad_pressed(Button::West)
+            || ride_pressed(ride::Z),
         pause: keys.any_just_pressed([KeyCode::Escape, KeyCode::KeyP])
-            || pad_pressed(Button::Start),
-        up: keys.just_pressed(KeyCode::ArrowUp) || pad_pressed(Button::DPadUp) || stick[0],
-        down: keys.just_pressed(KeyCode::ArrowDown) || pad_pressed(Button::DPadDown) || stick[1],
-        left: keys.just_pressed(KeyCode::ArrowLeft) || pad_pressed(Button::DPadLeft) || stick[2],
-        right: keys.just_pressed(KeyCode::ArrowRight) || pad_pressed(Button::DPadRight) || stick[3],
+            || pad_pressed(Button::Start)
+            || ride_pressed(ride::Y),
+        up: keys.just_pressed(KeyCode::ArrowUp)
+            || pad_pressed(Button::DPadUp)
+            || stick[0]
+            || ride_pressed(ride::UP),
+        down: keys.just_pressed(KeyCode::ArrowDown)
+            || pad_pressed(Button::DPadDown)
+            || stick[1]
+            || ride_pressed(ride::DOWN),
+        left: keys.just_pressed(KeyCode::ArrowLeft)
+            || pad_pressed(Button::DPadLeft)
+            || stick[2]
+            || ride_pressed(ride::LEFT),
+        right: keys.just_pressed(KeyCode::ArrowRight)
+            || pad_pressed(Button::DPadRight)
+            || stick[3]
+            || ride_pressed(ride::RIGHT),
         choose: keys.any_just_pressed([KeyCode::Enter, KeyCode::NumpadEnter])
-            || pad_pressed(Button::South),
+            || pad_pressed(Button::South)
+            || ride_pressed(ride::A),
         back: keys.just_pressed(KeyCode::Escape)
             || pad_pressed(Button::East)
-            || pad_pressed(Button::Start),
+            || pad_pressed(Button::Start)
+            || ride_pressed(ride::B | ride::Y),
     };
 }
 
@@ -204,6 +237,43 @@ mod tests {
         assert!(!pad.axis(GamepadAxis::LeftStickY, -0.9).down);
         pad.axis(GamepadAxis::LeftStickY, 0.0);
         assert!(pad.axis(GamepadAxis::LeftStickY, -0.9).down);
+    }
+
+    #[test]
+    fn a_zwift_ride_works_too() {
+        let mut pad = Pad::new();
+        let mut press = |buttons, paddles| {
+            pad.0
+                .world_mut()
+                .resource_mut::<RideButtons>()
+                .update(ride::Pressed { buttons, paddles });
+            (pad.update(), pad.update())
+        };
+        for (button, wish) in [
+            (ride::A, (|c| c.throw && c.choose) as fn(&Controls) -> bool),
+            (0x400, |c| c.throw && !c.choose),
+            (0x4000, |c| c.throw && !c.choose),
+            (ride::Z, |c| c.throw_hard && !c.throw),
+            (ride::Y, |c| c.pause && c.back),
+            (0x100, |c| c.shift_down && !c.down),
+            (0x200, |c| c.shift_down && !c.down),
+            (0x1000, |c| c.shift_up && !c.up),
+            (0x2000, |c| c.shift_up && !c.up),
+            (ride::UP, |c| c.up && !c.shift_up),
+            (ride::DOWN, |c| c.down && !c.shift_down),
+            (ride::LEFT, |c| c.left),
+            (ride::RIGHT, |c| c.right),
+        ] {
+            let (first, held) = press(button, [0.0; 2]);
+            assert!(wish(&first), "{button:#x}");
+            assert!(!wish(&held), "{button:#x} held");
+            assert_eq!(press(0, [0.0; 2]).0, Controls::default());
+        }
+        let (first, held) = press(ride::B, [0.0; 2]);
+        assert!(first.back && !held.back && first.brake && held.brake);
+        assert_eq!(press(ride::LEFT, [0.0; 2]).1.steer, -1.0);
+        assert_eq!(press(0, [1.0, 0.0]).1.steer, -1.0);
+        assert_eq!(press(0, [0.0, 1.0]).1.steer, 1.0);
     }
 
     #[test]

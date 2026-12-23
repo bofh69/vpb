@@ -29,7 +29,7 @@ play. Add `--release` for a build to keep.
 ## Trainer and sensors
 
 Choose **Trainer and sensors** in the menu, pick what to connect (trainer,
-power, cadence or heart rate) and then one of the devices found for it. Pedal a
+power, cadence, heart rate or Zwift Ride) and then one of the devices found for it. Pedal a
 few turns or put on the strap to wake a sensor up.
 
 - **Trainers** need the standard Fitness Machine Service (FTMS), over Bluetooth
@@ -39,9 +39,26 @@ few turns or put on the strap to wake a sensor up.
   Without separate sensors, power and cadence come from the trainer.
 - Most trainers accept one app at a time, so close other training apps first.
 
-The trainer runs in target power (ERG) mode. The game works out what the road
-would demand at your cadence, gear and hill and sets that, between 25 and 600 W.
-**Trainer resistance** in the menu scales it.
+**Trainer mode** in the menu decides how the trainer feels:
+
+- **Hills and gears**: the game works out what the road would demand at your
+  cadence, gear and hill, and sets that, between 25 and 600 W.
+- **ERG, steady power**: the trainer holds the workout's power, whatever your
+  cadence. Where no workout decides it, it holds the **ERG power** from the menu.
+  The shifters change it, 5 % at a time. The speed comes from the power
+  and the hill, and pedalling faster than you usually do gives some extra.
+
+**Trainer resistance** scales the load, but not the ERG power from the menu.
+
+### Zwift Ride
+
+The buttons of a Zwift Ride's handlebars can steer the game and its menus. Press
+one to wake it up, and choose it for **Zwift Ride** under **Trainer and
+sensors**. That screen shows the names of the buttons you press.
+
+Close Zwift first, as it takes one program at a time. With firmware 1.3 or newer,
+Zwift locks the buttons for other programs until the Ride has been used in Zwift,
+which is said to last for about a day.
 
 Without a trainer or sensor, you can play with the keyboard or a controller.
 
@@ -62,7 +79,7 @@ downhills, and an easy endurance pace is flat. There is a workout to try in
 - A crash costs points instead of a life, so that you can always finish.
 - The hills look steeper than the percentages say, to be easy to see.
 
-Your workout, FTP, trainer resistance and light are remembered between games.
+Your workout, FTP, trainer mode, ERG power, trainer resistance and light are remembered between games.
 
 ## Day and night
 
@@ -73,18 +90,18 @@ the goal at night is celebrated with fireworks.
 
 ## Playing
 
-| Key | Controller | |
-|---|---|---|
-| Left / Right (or A / D) | Left stick or D-pad | Steer |
-| Up / Down | RB / LB | Shift up / down |
-| Space | A or RT | Throw a paper to the left |
-| E | X | Throw hard, at a window |
-| Shift | LT or B | Brake |
-| Esc or P | Start | Pause |
-| W / S | Right stick | Pedal faster / slower, only without a trainer or sensor |
+| Key | Controller | Zwift Ride | |
+|---|---|---|---|
+| Left / Right (or A / D) | Left stick or D-pad | Paddles or left / right | Steer |
+| Up / Down | RB / LB | Right / left shifters | Shift up / down |
+| Space | A or RT | A or the bolts | Throw a paper to the left |
+| E | X | Z | Throw hard, at a window |
+| Shift | LT or B | B | Brake |
+| Esc or P | Start | Y | Pause |
+| W / S | Right stick | Up / down | Pedal faster / slower, only without a trainer or sensor |
 
 In the menus, a controller uses the stick or D-pad, A to choose and B to go back.
-The names are those of an Xbox controller; on others it is the buttons in the
+So does a Zwift Ride, with the arrow buttons. The controller's names are those of an Xbox controller; on others it is the buttons in the
 same places. It can be connected at any time.
 
 - Customers have a red mat and a mailbox with a red flag. They turn blue when
@@ -110,16 +127,18 @@ same places. It can be connected at any time.
 ```sh
 cargo test
 cargo run --example scan                 # Lists the trainers and sensors it finds
+cargo run --example zwift_ride           # Shows which buttons are pressed on a Zwift Ride
 cargo run --example fake_trainer         # A pretend WiFi trainer with a rider
-cargo run --example autoplay -- /tmp "Fake trainer" examples/hills.zwo   # Plays a day, saves screenshots; add "night" for a night,
-                                         # "controller" to use a pretend one
+cargo run --example autoplay -- /tmp "Fake trainer" examples/hills.zwo   # Plays a day, saves screenshots; add "night" for a night, "erg" for ERG mode,
+                                         # "controller" or "zwift" to use a pretend one
 ```
 
-- `src/sensors/`: Bluetooth (btleplug), WiFi (`dircon.rs`) and decoding. Runs on
+- `src/sensors/`: Bluetooth (btleplug), WiFi (`dircon.rs`) decoding, and the Zwift
+  Ride (`ride.rs`). Runs on
   its own thread.
 - `src/game/`: the street's rules, workouts and hills, speed and load, graphics
   and HUD.
-- `src/controls.rs`: the keyboard and controllers.
+- `src/controls.rs`: the keyboard, controllers and Zwift Ride.
 - `src/menu.rs`: the menus.
 
 ## Licence
@@ -127,3 +146,8 @@ cargo run --example autoplay -- /tmp "Fake trainer" examples/hills.zwo   # Plays
 GPL-3.0-or-later. The models and sounds are CC0, by Kay Lousberg and Kenney; see
 [assets/CREDITS.md](assets/CREDITS.md). The WiFi protocol was implemented from
 the [unofficial specification](https://github.com/elfrances/wahoo-fitness-tnp).
+How a Zwift Ride talks was learnt from
+[BikeControl](https://github.com/OpenBikeControl/bikecontrol),
+[RideToWoosh](https://github.com/TheInGoF/RideToWoosh) and
+[zwiftControlsOnMyWhoosh](https://github.com/hermanvest/zwiftControlsOnMyWhoosh);
+no code is copied from them.

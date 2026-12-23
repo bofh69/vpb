@@ -16,7 +16,7 @@ use crate::{
     Screen,
     controls::Controls,
     game::{DAYS, Round, terrain, workout::Workout},
-    sensors::{ConnectionState, Device, DeviceId, Sensors, Slot},
+    sensors::{ConnectionState, Device, DeviceId, Sensors, Slot, ride::RideButtons},
     settings,
 };
 
@@ -33,6 +33,8 @@ enum Action {
     Ftp,
     Dogs,
     Light,
+    Mode,
+    ErgPower,
     MainMenu,
     Quit,
     Select(Slot),
@@ -60,6 +62,18 @@ impl Action {
             Self::Light => Some(format!(
                 "Light: < {} >",
                 if round.settings.night { "night" } else { "day" }
+            )),
+            Self::Mode => Some(format!(
+                "Trainer mode: < {} >",
+                if round.settings.erg {
+                    "ERG, steady power"
+                } else {
+                    "hills and gears"
+                }
+            )),
+            Self::ErgPower => Some(format!(
+                "ERG power without a workout: < {} W >",
+                round.settings.erg_power
             )),
             _ => None,
         }
@@ -132,7 +146,7 @@ pub fn plugin(app: &mut App) {
                 (redraw_main_menu, main_menu)
                     .chain()
                     .run_if(in_state(Screen::Menu))
-                    .run_if(controller_changed),
+                    .run_if(main_menu_changed),
                 devices.run_if(in_state(Screen::Devices)),
                 (take_file, workout_screen)
                     .chain()
@@ -284,12 +298,16 @@ fn build(commands: &mut Commands, screen: Screen, width: f32, fill: impl FnOnce(
         });
 }
 
-/// Whether the help should be about something else than it was.
-fn controller_changed(
+/// Whether the help should be about something else than it was, or a choice has
+/// appeared or gone.
+fn main_menu_changed(
     new: Query<(), Added<Gamepad>>,
     mut gone: RemovedComponents<Gamepad>,
+    round: Res<Round>,
+    mut erg: Local<bool>,
 ) -> bool {
-    gone.read().count() > 0 || !new.is_empty()
+    let before = std::mem::replace(&mut *erg, round.settings.erg);
+    before != *erg || gone.read().count() > 0 || !new.is_empty()
 }
 
 fn redraw_main_menu(mut commands: Commands, old: Query<Entity, With<Menu>>) {
@@ -305,6 +323,7 @@ fn main_menu(
     pads: Query<(), With<Gamepad>>,
 ) {
     let controller = !pads.is_empty();
+    let zwift_ride = sensors.slot(Slot::Buttons).is_some();
     build(&mut commands, Screen::Menu, 620.0, |menu| {
         menu.text("VIRTUAL PAPER BOY", 46.0, Color::srgb(1.0, 0.85, 0.3));
         menu.text("Deliver to the houses with a red mat", 20.0, DIM);
@@ -315,11 +334,17 @@ fn main_menu(
             .as_ref()
             .map_or("flat", |workout| workout.name.as_str());
         menu.item(format!("Hills: {}", shorten(hills, 30)), Action::Workout);
+        menu.setting(&round, Action::Mode);
+        if round.settings.erg {
+            menu.setting(&round, Action::ErgPower);
+        }
         menu.setting(&round, Action::Effort);
         menu.setting(&round, Action::Light);
         menu.item("Quit", Action::Quit);
         if !sensors.has_rider() {
-            let how = if controller {
+            let how = if zwift_ride {
+                "up and down set"
+            } else if controller {
                 "right stick sets"
             } else {
                 "W and S set"
@@ -330,7 +355,13 @@ fn main_menu(
                 RED,
             );
         }
-        let help = if controller {
+        let help = if zwift_ride {
+            [
+                "Paddles, left/right: steer      Shifters: change gear",
+                "A, bolt: throw      Z: throw hard, at windows",
+                "B: brake      Y: pause",
+            ]
+        } else if controller {
             [
                 "Left stick: steer      LB/RB: change gear",
                 "A: throw      X: throw hard, at windows",
@@ -472,11 +503,11 @@ fn devices(
         if used.is_some() {
             menu.item("Disconnect", Action::Release);
         } else if !any {
-            menu.text(
-                "Searching... Pedal or put on the strap to wake it up",
-                20.0,
-                DIM,
-            );
+            let how = match slot {
+                Slot::Buttons => "Press a button on it",
+                _ => "Pedal or put on the strap",
+            };
+            menu.text(format!("Searching... {how} to wake it up"), 20.0, DIM);
         }
         if let Some(problem) = &sensors.problem {
             menu.text(shorten(problem, 80), 18.0, RED);
@@ -487,7 +518,11 @@ fn devices(
     cursor.0 = cursor.0.min(count - 1);
 }
 
-fn live_values(sensors: Res<Sensors>, mut texts: Query<(&Live, &mut Text)>) {
+fn live_values(
+    sensors: Res<Sensors>,
+    buttons: Res<RideButtons>,
+    mut texts: Query<(&Live, &mut Text)>,
+) {
     let show = |value: Option<f32>, unit: &str| {
         value.map_or_else(String::new, |value| format!("{value:.0} {unit}"))
     };
@@ -497,6 +532,7 @@ fn live_values(sensors: Res<Sensors>, mut texts: Query<(&Live, &mut Text)>) {
             Slot::Power => show(sensors.power(), "W"),
             Slot::Cadence => show(sensors.cadence(), "rpm"),
             Slot::HeartRate => show(sensors.heart_rate(), "bpm"),
+            Slot::Buttons => buttons.names(),
         };
         let new = if new.is_empty() || sensors.slot(live.0).is_some() {
             new
@@ -724,13 +760,22 @@ fn act(
                 round.settings.save();
                 dialog.redraw = true;
             }
-            Action::Effort | Action::Ftp | Action::Dogs | Action::Light => {
+            Action::Effort
+            | Action::Ftp
+            | Action::Dogs
+            | Action::Light
+            | Action::Mode
+            | Action::ErgPower => {
                 let settings = &mut round.settings;
                 match action {
                     Action::Effort => {
                         settings.effort = step(settings.effort, *how, 25, settings::EFFORT);
                     }
                     Action::Ftp => settings.ftp = step(settings.ftp, *how, 5, settings::FTP),
+                    Action::Mode => settings.erg = !settings.erg,
+                    Action::ErgPower => {
+                        settings.erg_power = step(settings.erg_power, *how, 5, settings::ERG_POWER);
+                    }
                     Action::Light => settings.night = !settings.night,
                     _ => settings.workout_dogs = !settings.workout_dogs,
                 }

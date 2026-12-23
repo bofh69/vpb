@@ -100,6 +100,22 @@ pub fn trainer_load(
     (watts / 5.0).round() as i16 * 5
 }
 
+/// The trainer's load in ERG mode: the power asked for, whatever the gear and
+/// cadence. It gets easier for a rider who almost stops, or the pedals would be
+/// too heavy to get going again.
+pub fn erg_load(watts: f32, cadence: Option<f32>) -> i16 {
+    let ease = cadence.map_or(1.0, |cadence| ((cadence - 20.0) / 30.0).clamp(0.4, 1.0));
+    (watts * ease).clamp(LIGHTEST_LOAD, HEAVIEST_LOAD).round() as i16
+}
+
+/// The speed the rider is pedalling for in ERG mode. The trainer decides the
+/// power, so the speed is what that gives on this road, and more or less for
+/// those who pedal faster or slower than they usually do.
+pub fn erg_speed(watts: f32, grade: f32, cadence: Option<f32>, usual: f32) -> f32 {
+    let pace = cadence.map_or(1.0, |cadence| (cadence / usual).min(1.5));
+    (speed_from_power(watts, grade) * pace).max(rolling_speed(grade))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -169,6 +185,31 @@ mod tests {
     fn no_walls_in_a_workout() {
         assert_eq!(trainer_load(Some(85.0), 11, 0.07, 1.0, Some(200.0)), 300);
         assert_eq!(trainer_load(Some(85.0), 11, 0.07, 1.0, None), 600);
+    }
+
+    #[test]
+    fn erg_mode_holds_the_power() {
+        for cadence in [None, Some(50.0), Some(85.0), Some(120.0)] {
+            assert_eq!(erg_load(183.0, cadence), 183);
+        }
+        // Easier to get going again.
+        assert_eq!(erg_load(200.0, Some(0.0)), 80);
+        assert_eq!(erg_load(2000.0, Some(90.0)), 600);
+    }
+
+    #[test]
+    fn erg_mode_speed() {
+        let usual = erg_speed(150.0, 0.0, Some(80.0), 80.0);
+        assert_eq!(usual, speed_from_power(150.0, 0.0));
+        assert_eq!(erg_speed(150.0, 0.0, None, 80.0), usual);
+        assert!(erg_speed(200.0, 0.0, Some(80.0), 80.0) > usual);
+        assert!(erg_speed(150.0, 0.03, Some(80.0), 80.0) < usual);
+        assert!(erg_speed(150.0, 0.0, Some(95.0), 80.0) > usual * 1.15);
+        assert_eq!(erg_speed(150.0, 0.0, Some(0.0), 80.0), 0.0);
+        assert_eq!(
+            erg_speed(150.0, -0.02, Some(0.0), 80.0),
+            rolling_speed(-0.02)
+        );
     }
 
     #[test]

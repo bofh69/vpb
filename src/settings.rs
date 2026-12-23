@@ -14,6 +14,10 @@ pub struct Settings {
     /// Whether dogs give chase during a workout too.
     pub workout_dogs: bool,
     pub night: bool,
+    /// Whether the trainer holds a steady power, whatever the gear and cadence.
+    pub erg: bool,
+    /// The power for that where no workout decides it, in watts.
+    pub erg_power: u32,
 }
 
 impl Default for Settings {
@@ -24,11 +28,14 @@ impl Default for Settings {
             workout: None,
             workout_dogs: true,
             night: false,
+            erg: false,
+            erg_power: 120,
         }
     }
 }
 
 pub const FTP: std::ops::RangeInclusive<u32> = 50..=500;
+pub const ERG_POWER: std::ops::RangeInclusive<u32> = 50..=400;
 pub const EFFORT: std::ops::RangeInclusive<u32> = 50..=150;
 
 fn file() -> Option<PathBuf> {
@@ -69,6 +76,12 @@ impl Settings {
                 }
                 "workout_dogs" => settings.workout_dogs = value.trim() != "off",
                 "light" => settings.night = value.trim() == "night",
+                "trainer_mode" => settings.erg = value.trim() == "erg",
+                "erg_power" => {
+                    settings.erg_power = number()
+                        .filter(|power| ERG_POWER.contains(power))
+                        .unwrap_or(120);
+                }
                 "workout" => settings.workout = Some(value.into()),
                 _ => {}
             }
@@ -78,11 +91,13 @@ impl Settings {
 
     fn to_text(&self) -> String {
         let mut text = format!(
-            "ftp={}\neffort={}\nworkout_dogs={}\nlight={}\n",
+            "ftp={}\neffort={}\nworkout_dogs={}\nlight={}\ntrainer_mode={}\nerg_power={}\n",
             self.ftp,
             self.effort,
             if self.workout_dogs { "on" } else { "off" },
-            if self.night { "night" } else { "day" }
+            if self.night { "night" } else { "day" },
+            if self.erg { "erg" } else { "road" },
+            self.erg_power
         );
         if let Some(workout) = &self.workout {
             text += &format!("workout={}\n", workout.display());
@@ -103,6 +118,8 @@ mod tests {
             workout: Some("/some folder/a=b.zwo".into()),
             workout_dogs: false,
             night: true,
+            erg: true,
+            erg_power: 175,
         };
         assert_eq!(Settings::parse(&settings.to_text()), settings);
     }

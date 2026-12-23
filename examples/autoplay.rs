@@ -1,7 +1,7 @@
 //! Plays the game by pressing its keys and saves screenshots, to check that the
 //! whole program works:
 //!
-//!     cargo run --example autoplay -- <folder> [device name] [workout file] [night] [controller]
+//!     cargo run --example autoplay -- <folder> [device name] [workout file] [night] [erg] [controller | zwift]
 //!
 //! With a device name, it first waits for that trainer and uses it.
 //! With a workout it also rides away from dogs, without one it ignores them.
@@ -27,7 +27,10 @@ use vpb::{
         Day, Rider, Round, Solid, cat::Cat, physics, street, terrain::Terrain, workout::Workout,
         zeppelin::Zeppelin,
     },
-    sensors::{ConnectionState, Sensors, Slot},
+    sensors::{
+        ConnectionState, Sensors, Slot,
+        ride::{self, RideButtons},
+    },
     settings::Settings,
 };
 
@@ -37,6 +40,7 @@ struct Script {
     device: Option<String>,
     hilly: bool,
     night: bool,
+    erg: bool,
     step: usize,
     since: f32,
     shots: usize,
@@ -57,9 +61,10 @@ struct Script {
 
 fn main() -> AppExit {
     let night = std::env::args().any(|argument| argument == "night");
+    let erg = std::env::args().any(|argument| argument == "erg");
     let mut arguments = std::env::args()
         .skip(1)
-        .filter(|argument| argument != "night" && argument != "controller");
+        .filter(|argument| !["night", "erg", "controller", "zwift"].contains(&argument.as_str()));
     let folder = PathBuf::from(arguments.next().expect("a folder for the screenshots"));
     let device = arguments.next();
     let workout = arguments
@@ -74,6 +79,7 @@ fn main() -> AppExit {
         device,
         hilly,
         night,
+        erg,
         step: 0,
         since: 0.0,
         shots: 0,
@@ -100,6 +106,8 @@ fn main() -> AppExit {
     if std::env::args().any(|argument| argument == "controller") {
         app.add_systems(Startup, plug_in)
             .add_systems(PreUpdate, (play, use_controller).chain());
+    } else if std::env::args().any(|argument| argument == "zwift") {
+        app.add_systems(PreUpdate, (play, use_zwift_ride).chain());
     } else {
         app.add_systems(PreUpdate, play);
     }
@@ -155,6 +163,39 @@ fn use_controller(
     ] {
         events.write(RawGamepadButtonChangedEvent::new(pad.0, button, value).into());
     }
+    keys.reset_all();
+}
+
+/// Does with a Zwift Ride's messages what was about to be done with the keys.
+fn use_zwift_ride(
+    screen: Res<State<Screen>>,
+    mut keys: ResMut<ButtonInput<KeyCode>>,
+    mut buttons: ResMut<RideButtons>,
+) {
+    let riding = *screen.get() == Screen::Riding;
+    let mut map = 0;
+    for (key, button) in [
+        (KeyCode::ArrowLeft, ride::LEFT),
+        (KeyCode::ArrowRight, ride::RIGHT),
+        (KeyCode::ArrowUp, if riding { 0x1000 } else { ride::UP }),
+        (KeyCode::ArrowDown, if riding { 0x100 } else { ride::DOWN }),
+        (KeyCode::Space, 0x4000),
+        (KeyCode::KeyE, ride::Z),
+        (KeyCode::Enter, ride::A),
+        (KeyCode::Escape, ride::B),
+    ] {
+        if keys.pressed(key) {
+            map |= button;
+        }
+    }
+    let mut message = vec![0x23, 0x08];
+    let mut left = !map;
+    while left > 0x7F {
+        message.push(left as u8 | 0x80);
+        left >>= 7;
+    }
+    message.push(left as u8);
+    buttons.update(ride::decode(&message).expect("it is a message"));
     keys.reset_all();
 }
 
@@ -223,6 +264,7 @@ fn play(
         1 if since > 0.5 => {
             // Not through the menu, which would save it.
             round.settings.night = script.night;
+            round.settings.erg = script.erg;
             keys.press(KeyCode::ArrowDown);
             advance(&mut script);
         }
@@ -245,7 +287,7 @@ fn play(
                 exit.write(AppExit::error());
             }
         }
-        // Below the four slots are the devices that fit the trainer slot. Only
+        // Below the slots are the devices that fit the trainer slot. Only
         // the named one may be chosen: others can be somebody's real trainer.
         4 if since > 0.2 => {
             let Some(name) = script.device.clone() else {
@@ -257,7 +299,7 @@ fn play(
                 .values()
                 .filter(|device| Slot::Trainer.fits(&device.info))
                 .position(|device| device.info.name.contains(&name));
-            script.presses = 4 + place.expect("it was found");
+            script.presses = Slot::ALL.len() + place.expect("it was found");
             script.revision = sensors.revision;
             advance(&mut script);
         }
@@ -293,6 +335,8 @@ fn play(
             advance(&mut script);
         }
         11 if since > 0.5 => {
+            shot(&mut script, "ready");
+            script.extra += 1;
             keys.press(KeyCode::Enter);
             advance(&mut script);
         }
@@ -309,11 +353,20 @@ fn play(
                 return;
             }
             if script.device.is_some() {
-                ride(&mut keys, &round, &day, *rider, &things);
+                steer(&mut keys, &round, &day, *rider, &things);
                 let away = day.chase.filter(|_| script.hilly);
                 let target = away.map(|chase| chase.power * 1.15);
                 let effort = terrain.effort(rider.1.translation.z);
-                if let Some(target) = target.or_else(|| round.target(effort)) {
+                if round.is_erg(&sensors) {
+                    if script.frames.is_multiple_of(20) {
+                        let goal = if away.is_some() { 1.4 } else { 1.0 };
+                        if rider.0.intensity < goal - 0.01 {
+                            keys.press(KeyCode::ArrowUp);
+                        } else if rider.0.intensity > goal + 0.01 {
+                            keys.press(KeyCode::ArrowDown);
+                        }
+                    }
+                } else if let Some(target) = target.or_else(|| round.target(effort)) {
                     shift(&mut keys, *rider, &terrain, target, script.frames);
                 }
             } else {
@@ -441,7 +494,7 @@ fn shift(
 }
 
 /// Steers around obstacles, and throws to customers from the left lane.
-fn ride(
+fn steer(
     keys: &mut ButtonInput<KeyCode>,
     round: &Round,
     day: &Day,

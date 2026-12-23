@@ -170,6 +170,7 @@ fn update(
     let (rider, at) = *rider;
     let z = at.translation.z;
     let grade = terrain.grade(z);
+    let erg = round.is_erg(&sensors);
     let mut power = sensors.power();
     if !sensors.has_rider() {
         power = Some(physics::power_at(rider.speed, grade).max(0.0));
@@ -177,6 +178,7 @@ fn update(
     for (field, mut text) in &mut fields {
         let new = match field {
             Field::Speed => format!("{:.1} km/h", rider.speed * 3.6),
+            Field::Gear if erg => format!("ERG {:.0} %", rider.intensity * 100.0),
             Field::Gear => format!("Gear {} of {}", rider.gear + 1, physics::GEARS.len()),
             Field::Cadence if sensors.has_rider() => {
                 format!("Cadence {} rpm", number(sensors.cadence()))
@@ -187,6 +189,10 @@ fn update(
             Field::Score => format!("{} points", round.score),
             Field::Hill if round.workout.is_none() => String::new(),
             Field::Hill => hill(grade),
+            Field::Target if erg => {
+                let watts = round.erg_power(terrain.effort(z)) * rider.intensity;
+                format!("Target {watts:.0} W")
+            }
             Field::Target if round.workout.is_none() => String::new(),
             Field::Target => match round.target(terrain.effort(z)) {
                 Some(watts) => format!("Target {watts:.0} W"),

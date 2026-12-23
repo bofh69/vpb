@@ -19,7 +19,7 @@ use tokio::{
 use super::{
     Command, ConnectionState, DeviceId, DeviceInfo, Event, Load, Notification, Via, ble,
     decode::{self, Decoder},
-    dircon,
+    dircon, ride,
 };
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(25);
@@ -39,7 +39,10 @@ type Events = std_mpsc::Sender<Event>;
 
 #[derive(Clone)]
 enum Target {
-    Bluetooth(Peripheral),
+    Bluetooth {
+        peripheral: Peripheral,
+        controller: bool,
+    },
     Network(SocketAddr),
 }
 
@@ -147,7 +150,11 @@ async fn scan_bluetooth(shared: Arc<Shared>, events: Events) {
                         via: Via::Bluetooth,
                         services,
                     };
-                    shared.found(info, Target::Bluetooth(peripheral), &events);
+                    let target = Target::Bluetooth {
+                        peripheral,
+                        controller: info.services.contains(&ride::CONTROLLER),
+                    };
+                    shared.found(info, target, &events);
                 }
             }
             Err(error) => {
@@ -235,8 +242,14 @@ impl Link {
         target: &Target,
     ) -> Result<(Self, mpsc::Receiver<Notification>), Error> {
         Ok(match target {
-            Target::Bluetooth(peripheral) => {
-                let (client, notifications) = shared.radio.connect(peripheral.clone()).await?;
+            Target::Bluetooth {
+                peripheral,
+                controller,
+            } => {
+                let (client, notifications) = shared
+                    .radio
+                    .connect(peripheral.clone(), *controller)
+                    .await?;
                 (Self::Bluetooth(client), notifications)
             }
             Target::Network(address) => {
@@ -349,6 +362,10 @@ async fn session(
                                 "The trainer refused to change its resistance".into(),
                             ));
                         }
+                    }
+                } else if [ride::BUTTONS, ride::ANSWERS].contains(&characteristic) {
+                    if let Some(pressed) = ride::decode(&data) {
+                        let _ = events.send(Event::Buttons(pressed));
                     }
                 } else {
                     decoder.feed(characteristic, &data, Instant::now());
