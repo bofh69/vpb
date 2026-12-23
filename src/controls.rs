@@ -22,6 +22,8 @@ pub struct Controls {
     pub shift_up: bool,
     pub shift_down: bool,
     pub throw: bool,
+    /// Hard enough to break a window.
+    pub throw_hard: bool,
     pub pause: bool,
     // In the menus:
     pub up: bool,
@@ -85,6 +87,7 @@ pub fn read(
         throw: keys.just_pressed(KeyCode::Space)
             || pad_pressed(Button::South)
             || pad_pressed(Button::RightTrigger2),
+        throw_hard: keys.just_pressed(KeyCode::KeyE) || pad_pressed(Button::West),
         pause: keys.any_just_pressed([KeyCode::Escape, KeyCode::KeyP])
             || pad_pressed(Button::Start),
         up: keys.just_pressed(KeyCode::ArrowUp) || pad_pressed(Button::DPadUp) || stick[0],
@@ -162,6 +165,7 @@ mod tests {
             ),
             (GamepadButton::RightTrigger, |c| c.shift_up && !c.up),
             (GamepadButton::LeftTrigger, |c| c.shift_down && !c.down),
+            (GamepadButton::West, |c| c.throw_hard && !c.throw),
             (GamepadButton::Start, |c| c.pause && c.back),
             (GamepadButton::DPadUp, |c| c.up && !c.shift_up),
         ] {

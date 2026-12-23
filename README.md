@@ -77,6 +77,7 @@ the goal at night is celebrated with fireworks.
 | Left / Right (or A / D) | Left stick or D-pad | Steer |
 | Up / Down | RB / LB | Shift up / down |
 | Space | A or RT | Throw a paper to the left |
+| E | X | Throw hard, at a window |
 | Shift | LT or B | Brake |
 | Esc or P | Start | Pause |
 | W / S | Right stick | Pedal faster / slower, only without a trainer or sensor |
@@ -90,6 +91,8 @@ same places. It can be connected at any time.
 - The paper keeps the bike's speed, so throw early. From the left lane it
   reaches the mat. From the right lane it falls short, and from the pavement it
   can go through the window.
+- Throw hard to break a window from the road too. Somebody will be angry! It
+  gives 50 points, but a customer cancels instead.
 - Customers who get no paper, or a broken window, cancel. Serve everybody and
   you get new ones.
 - Boxes on the road have more papers.

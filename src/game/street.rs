@@ -27,8 +27,91 @@ pub const ONCOMING_X: f32 = -2.3;
 
 const GRAVITY: f32 = 9.8;
 const PAPER_RADIUS: f32 = 0.15;
-/// Papers that hit the wall higher than this go through a window.
-const WINDOW: f32 = 1.0;
+/// How far outside of a window a paper may hit and still break it.
+const CLOSE_ENOUGH: f32 = 0.35;
+
+/// A window on the ground floor.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Window {
+    /// Its middle, compared to the middle of the house.
+    pub along: f32,
+    /// A shop window.
+    pub wide: bool,
+}
+
+impl Window {
+    /// Half its size along the street and upwards.
+    pub fn half_size(self) -> Vec2 {
+        if self.wide {
+            Vec2::new(1.38, 0.91)
+        } else {
+            Vec2::new(0.4, 0.71)
+        }
+    }
+
+    /// How high up its middle is.
+    pub fn height(self) -> f32 {
+        if self.wide { 1.64 } else { 1.76 }
+    }
+}
+
+/// The front of a kind of house, as the model looks.
+#[derive(Debug)]
+pub struct Front {
+    half_width: f32,
+    pub windows: &'static [Window],
+}
+
+const fn small(along: f32) -> Window {
+    Window { along, wide: false }
+}
+
+const fn wide(along: f32) -> Window {
+    Window { along, wide: true }
+}
+
+/// In the order of the models' names, from A to H.
+pub const FRONTS: [Front; 8] = [
+    Front {
+        half_width: 3.0,
+        windows: &[wide(-1.0)],
+    },
+    Front {
+        half_width: 4.0,
+        windows: &[small(1.0), small(-1.0), small(-3.0)],
+    },
+    Front {
+        half_width: 3.0,
+        windows: &[small(0.0), small(-2.0)],
+    },
+    Front {
+        half_width: 4.0,
+        windows: &[small(1.0), small(-1.0), small(-3.0)],
+    },
+    Front {
+        half_width: 5.0,
+        windows: &[wide(3.0), wide(-3.0)],
+    },
+    Front {
+        half_width: 5.0,
+        windows: &[small(4.0), small(2.0), small(-2.0), small(-4.0)],
+    },
+    Front {
+        half_width: 5.0,
+        windows: &[wide(3.0), small(-2.0), small(-4.0)],
+    },
+    Front {
+        half_width: 5.0,
+        windows: &[small(4.0), small(0.0), small(-2.0), small(-4.0)],
+    },
+];
+
+/// Chooses the kind of house for each lot, as indexes into `FRONTS`.
+pub fn houses(count: usize, random: &mut impl Rng) -> Vec<usize> {
+    (0..count)
+        .map(|_| random.random_range(0..FRONTS.len()))
+        .collect()
+}
 
 /// Where the last lot ends.
 pub fn finish(houses: usize) -> f32 {
@@ -140,13 +223,20 @@ pub fn first_subscribers(houses: usize, random: &mut impl Rng) -> Vec<bool> {
 pub enum Landing {
     Mailbox(usize),
     Porch(usize),
-    Window(usize),
+    /// The lot, and an index into the windows of its house.
+    Window(usize, usize),
     Nowhere,
 }
 
 /// The velocity of a paper thrown from a bike going at `speed`.
 pub fn throw(speed: f32) -> Vec3 {
     Vec3::new(-8.5, 3.2, -speed)
+}
+
+/// The same for a paper thrown hard and high, which gets as far as the windows
+/// from the left half of the road.
+pub fn throw_hard(speed: f32) -> Vec3 {
+    Vec3::new(-12.0, 4.8, -speed)
 }
 
 /// Moves a paper in flight, and says where it ends up once it does. Its height
@@ -156,6 +246,7 @@ pub fn fly(
     velocity: &mut Vec3,
     seconds: f32,
     subscribers: &[bool],
+    houses: &[usize],
 ) -> Option<Landing> {
     velocity.y -= GRAVITY * seconds;
     *position += *velocity * seconds;
@@ -173,10 +264,18 @@ pub fn fly(
     {
         return Some(Landing::Mailbox(lot));
     }
-    if position.x <= HOUSE_FRONT && along.abs() < 4.0 {
+    let front = &FRONTS[houses[lot]];
+    if position.x <= HOUSE_FRONT && along.abs() < front.half_width {
         position.x = HOUSE_FRONT;
-        if position.y > WINDOW {
-            return Some(Landing::Window(lot));
+        let hit = front.windows.iter().position(|window| {
+            let miss = Vec2::new(along - window.along, position.y - window.height()).abs();
+            miss.cmple(window.half_size() + CLOSE_ENOUGH).all()
+        });
+        // Once it falls along the wall, it breaks nothing.
+        if let Some(window) = hit
+            && velocity.x < 0.0
+        {
+            return Some(Landing::Window(lot, window));
         }
         // It drops down along the wall.
         velocity.x = 0.0;
@@ -201,10 +300,20 @@ mod tests {
 
     /// Throws from `x`, `lead` metres before the middle of the third lot.
     fn throw_from(x: f32, lead: f32, speed: f32) -> Landing {
+        launch(x, lead, throw(speed), 1)
+    }
+
+    /// The same with any velocity, at a street with one kind of house.
+    fn launch(x: f32, lead: f32, mut velocity: Vec3, house: usize) -> Landing {
         let mut position = Vec3::new(x, 1.4, lot_z(2) + lead);
-        let mut velocity = throw(speed);
         for _ in 0..600 {
-            let landing = fly(&mut position, &mut velocity, 1.0 / 60.0, &[true; HOUSES]);
+            let landing = fly(
+                &mut position,
+                &mut velocity,
+                1.0 / 60.0,
+                &[true; HOUSES],
+                &[house; HOUSES],
+            );
             if let Some(landing) = landing {
                 return landing;
             }
@@ -220,9 +329,38 @@ mod tests {
         // From the right lane it falls short.
         assert_eq!(throw_from(3.0, 6.0, 6.5), Landing::Nowhere);
         // Close to the houses it breaks a window.
-        assert_eq!(throw_from(LEFTMOST, 4.0, 6.5), Landing::Window(2));
+        assert_eq!(throw_from(LEFTMOST, 4.0, 6.5), Landing::Window(2, 1));
         // The mailbox is passed on the way.
         assert_eq!(throw_from(-2.5, 5.0 + 0.73 * 6.5, 6.5), Landing::Mailbox(2));
+    }
+
+    #[test]
+    fn every_window_can_be_hit_from_the_road() {
+        for (house, front) in FRONTS.iter().enumerate() {
+            for (index, window) in front.windows.iter().enumerate() {
+                for x in [LEFTMOST, -5.0, ONCOMING_X, -1.0] {
+                    for speed in [3.0, 6.5, 11.0] {
+                        let time = (x - HOUSE_FRONT) / 12.0;
+                        let lead = window.along + time * speed;
+                        let landing = launch(x, lead, throw_hard(speed), house);
+                        // Unless the mailbox is in the way.
+                        assert!(
+                            matches!(landing, Landing::Window(2, hit) if hit == index)
+                                || landing == Landing::Mailbox(2),
+                            "{landing:?} at window {index} of {house} from {x} at {speed}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn walls_and_doors_do_not_break() {
+        // The door of the second kind of house.
+        let time = (ONCOMING_X - HOUSE_FRONT) / 12.0;
+        let landing = launch(ONCOMING_X, 3.0 + time * 6.0, throw_hard(6.0), 1);
+        assert_eq!(landing, Landing::Nowhere);
     }
 
     #[test]

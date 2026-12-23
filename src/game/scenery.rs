@@ -177,7 +177,7 @@ pub fn build(
         if number % 2 == 0 {
             builder.greenery(z);
         } else if let Some(lot) = street::lot_at(z, houses) {
-            builder.lot(lot, round.subscribers[lot]);
+            builder.lot(lot, round.subscribers[lot], round.houses[lot]);
         }
     }
     while plan.things.front().is_some_and(|thing| thing.z > horizon) {
@@ -281,17 +281,17 @@ impl Builder<'_, '_, '_> {
         lamps.street(self.model(&art.lamp, lamp.with_scale(Vec3::splat(5.0))));
     }
 
-    fn lot(&mut self, lot: usize, subscribes: bool) {
+    fn lot(&mut self, lot: usize, subscribes: bool, house: usize) {
         let art = self.art;
         let mut random = rand::rng();
         let z = street::lot_z(lot);
         // The models face positive z, and have a base that is left out.
-        let house = self
+        let place = self
             .terrain
             .standing(street::HOUSE_X, z, -0.5)
             .with_rotation(Quat::from_rotation_y(FRAC_PI_2))
             .with_scale(Vec3::splat(5.0));
-        self.model(&art.houses[random.random_range(0..art.houses.len())], house);
+        self.model(&art.houses[house], place);
         // On a slope, one end of the house would hang in the air without this.
         let foundation = self
             .terrain

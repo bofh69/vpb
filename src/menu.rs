@@ -333,12 +333,14 @@ fn main_menu(
         let help = if controller {
             [
                 "Left stick: steer      LB/RB: change gear",
-                "A: throw      LT: brake      Start: pause",
+                "A: throw      X: throw hard, at windows",
+                "LT: brake      Start: pause",
             ]
         } else {
             [
                 "Left/Right: steer      Up/Down: change gear",
-                "Space: throw      Shift: brake      Esc: pause",
+                "Space: throw      E: throw hard, at windows",
+                "Shift: brake      Esc: pause",
             ]
         };
         for line in help {

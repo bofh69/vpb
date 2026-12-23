@@ -10,4 +10,4 @@ All bundled assets are [CC0 1.0](https://creativecommons.org/publicdomain/zero/1
 
 `sounds/bark.ogg` and `sounds/firework.ogg` were made for this game with small synthesizer scripts.
 
-The bicycle, rider, dogs, newspapers and mailboxes are built from simple shapes in the code.
+The bicycle, rider, dogs, angry arms, newspapers and mailboxes are built from simple shapes in the code.

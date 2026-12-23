@@ -43,6 +43,8 @@ struct Script {
     looks: u32,
     dog_shots: usize,
     extra: usize,
+    smashed: f32,
+    smash_shots: usize,
     chased: f32,
     frames: u32,
 }
@@ -75,6 +77,8 @@ fn main() -> AppExit {
         looks: 0,
         dog_shots: 0,
         extra: 0,
+        smashed: 0.0,
+        smash_shots: 0,
         chased: 0.0,
         frames: 0,
     })
@@ -137,6 +141,7 @@ fn use_controller(
             GamepadButton::South,
             value(KeyCode::Space).max(value(KeyCode::Enter)),
         ),
+        (GamepadButton::West, value(KeyCode::KeyE)),
         (GamepadButton::East, value(KeyCode::Escape)),
     ] {
         events.write(RawGamepadButtonChangedEvent::new(pad.0, button, value).into());
@@ -287,6 +292,7 @@ fn play(
                     "result: {:?}, score {}, {} papers left",
                     round.result, round.score, day.papers
                 );
+                info!("{} broken windows", day.broken_windows());
                 info!("{:.0} frames per second", script.frames as f32 / since);
                 advance(&mut script);
                 return;
@@ -311,6 +317,17 @@ fn play(
             script.frames += 1;
             let z = rider.1.translation.z;
             // The start and some of the street at normal speed, the rest faster.
+            if day.broken_windows() > 0 {
+                script.smashed += game_time.delta_secs();
+            }
+            if script.device.is_some()
+                && script.smash_shots < 3
+                && script.smashed > [0.15, 0.9, 1.3][script.smash_shots]
+            {
+                shot(&mut script, "window");
+                script.smash_shots += 1;
+                script.extra += 1;
+            }
             if day.chase.is_some() {
                 script.chased += game_time.delta_secs();
             }
@@ -432,10 +449,39 @@ fn ride(
     let mut velocity = street::throw(rider.speed);
     let step = Duration::from_millis(16).as_secs_f32();
     let landing = loop {
-        if let Some(landing) = street::fly(&mut position, &mut velocity, step, &round.subscribers) {
+        if let Some(landing) = street::fly(
+            &mut position,
+            &mut velocity,
+            step,
+            &round.subscribers,
+            &round.houses,
+        ) {
             break landing;
         }
     };
+    // Some fun with those who do not want a paper.
+    let mut position = Vec3::new(at.x, 1.4, at.z);
+    let mut velocity = street::throw_hard(rider.speed);
+    let hard = loop {
+        if let Some(landing) = street::fly(
+            &mut position,
+            &mut velocity,
+            step,
+            &round.subscribers,
+            &round.houses,
+        ) {
+            break landing;
+        }
+    };
+    if let street::Landing::Window(lot, _) = hard
+        && !round.subscribers[lot]
+        && day.papers > 9
+        && lot != LAST_THROW.load(std::sync::atomic::Ordering::Relaxed)
+    {
+        LAST_THROW.store(lot, std::sync::atomic::Ordering::Relaxed);
+        keys.press(KeyCode::KeyE);
+        return;
+    }
     if let street::Landing::Mailbox(lot) | street::Landing::Porch(lot) = landing
         && round.subscribers[lot]
         && !day.is_delivered(lot)

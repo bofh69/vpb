@@ -9,7 +9,10 @@ pub mod physics;
 mod scenery;
 pub mod street;
 pub mod terrain;
+mod window;
 pub mod workout;
+
+use std::collections::HashSet;
 
 use bevy::{camera::ScalingMode, light::CascadeShadowConfigBuilder, prelude::*};
 use rand::RngExt;
@@ -54,6 +57,8 @@ pub struct Round {
     pub lives: u32,
     /// One for each house on the street.
     pub subscribers: Vec<bool>,
+    /// What the houses look like, as indexes into `street::FRONTS`.
+    pub houses: Vec<usize>,
     pub settings: Settings,
     pub workout: Option<Workout>,
     /// The workout as hills, for the whole week.
@@ -81,6 +86,7 @@ impl Round {
             score: 0,
             lives: START_LIVES,
             subscribers: street::first_subscribers(houses, &mut rand::rng()),
+            houses: street::houses(houses, &mut rand::rng()),
             settings,
             workout,
             profile,
@@ -152,6 +158,8 @@ pub struct Day {
     delivered: Vec<bool>,
     /// Subscribers whose windows were broken.
     angry: Vec<bool>,
+    /// Lots and windows of their houses.
+    broken: HashSet<(usize, usize)>,
     speed: Average,
     power: Average,
     heart_rate: Average,
@@ -164,6 +172,10 @@ pub struct Day {
 impl Day {
     fn say(&mut self, text: impl Into<String>) {
         self.message = (text.into(), 1.8);
+    }
+
+    pub fn broken_windows(&self) -> usize {
+        self.broken.len()
     }
 
     pub fn is_delivered(&self, lot: usize) -> bool {
@@ -247,6 +259,7 @@ pub fn plugin(app: &mut App) {
                 scenery::load,
                 night::load,
                 fireworks::load,
+                window::load,
                 dog::load,
                 set_the_scene,
                 start_day,
@@ -271,7 +284,7 @@ pub fn plugin(app: &mut App) {
                 )
                     .chain()
                     .run_if(in_state(Screen::Riding)),
-                (bike::animate, dog::animate).run_if(in_state(Screen::Riding)),
+                (bike::animate, dog::animate, window::animate).run_if(in_state(Screen::Riding)),
                 follow.after(collide),
                 (scenery::build, night::change, night::switch)
                     .chain()
@@ -574,7 +587,7 @@ fn throw_paper(
     rider: Single<(&Rider, &Transform)>,
 ) {
     let (rider, at) = *rider;
-    if !controls.throw || rider.crashed > 0.0 {
+    if !(controls.throw || controls.throw_hard) || rider.crashed > 0.0 {
         return;
     }
     if day.papers == 0 {
@@ -587,7 +600,11 @@ fn throw_paper(
         OfTheDay,
         Paper {
             position: Vec3::new(at.translation.x, 1.4, at.translation.z),
-            velocity: street::throw(rider.speed),
+            velocity: if controls.throw_hard {
+                street::throw_hard(rider.speed)
+            } else {
+                street::throw(rider.speed)
+            },
         },
         Mesh3d(art.paper.clone()),
         MeshMaterial3d(art.white.clone()),
@@ -599,6 +616,8 @@ fn fly_papers(
     mut commands: Commands,
     time: Res<Time>,
     art: Res<Art>,
+    window_art: Res<window::WindowArt>,
+    lamps: Res<night::Lamps>,
     terrain: Res<Terrain>,
     mut round: ResMut<Round>,
     mut day: ResMut<Day>,
@@ -610,7 +629,13 @@ fn fly_papers(
         transform.rotate_x(12.0 * seconds);
         transform.rotate_z(9.0 * seconds);
         let Paper { position, velocity } = &mut *paper;
-        let landing = street::fly(position, velocity, seconds, &round.subscribers);
+        let landing = street::fly(
+            position,
+            velocity,
+            seconds,
+            &round.subscribers,
+            &round.houses,
+        );
         transform.translation = *position + Vec3::Y * terrain.height(position.z);
         let Some(landing) = landing else { continue };
         commands.entity(entity).remove::<Paper>();
@@ -642,7 +667,14 @@ fn fly_papers(
                     sound(&mut commands, &art.pickup);
                 }
             }
-            Landing::Window(lot) => {
+            Landing::Window(lot, index) => {
+                // The paper is in the house now.
+                commands.entity(entity).despawn();
+                if !day.broken.insert((lot, index)) {
+                    continue;
+                }
+                let broken = street::FRONTS[round.houses[lot]].windows[index];
+                window::smash(&mut commands, &window_art, &lamps, &terrain, lot, broken);
                 sound(&mut commands, &art.smash);
                 if round.subscribers[lot] {
                     day.angry[lot] = true;
