@@ -23,7 +23,10 @@ use bevy::{
 };
 use vpb::{
     Screen, controls,
-    game::{Day, Rider, Round, Solid, physics, street, terrain::Terrain, workout::Workout},
+    game::{
+        Day, Rider, Round, Solid, physics, street, terrain::Terrain, workout::Workout,
+        zeppelin::Zeppelin,
+    },
     sensors::{ConnectionState, Sensors, Slot},
     settings::Settings,
 };
@@ -45,6 +48,7 @@ struct Script {
     extra: usize,
     smashed: f32,
     smash_shots: usize,
+    sky_shots: usize,
     chased: f32,
     frames: u32,
 }
@@ -79,6 +83,7 @@ fn main() -> AppExit {
         extra: 0,
         smashed: 0.0,
         smash_shots: 0,
+        sky_shots: 0,
         chased: 0.0,
         frames: 0,
     })
@@ -161,6 +166,7 @@ fn play(
     day: Res<Day>,
     terrain: Res<Terrain>,
     rider: Single<(&Rider, &Transform)>,
+    zeppelins: Query<&Zeppelin>,
     things: Query<(&Solid, &Transform), Without<Rider>>,
     mut next: ResMut<NextState<Screen>>,
     mut exit: MessageWriter<AppExit>,
@@ -326,6 +332,15 @@ fn play(
             {
                 shot(&mut script, "window");
                 script.smash_shots += 1;
+                script.extra += 1;
+            }
+            if script.sky_shots < 2
+                && zeppelins
+                    .iter()
+                    .any(|zeppelin| zeppelin.age > [5.0, 9.0][script.sky_shots])
+            {
+                shot(&mut script, "zeppelin");
+                script.sky_shots += 1;
                 script.extra += 1;
             }
             if day.chase.is_some() {

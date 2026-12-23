@@ -11,6 +11,7 @@ pub mod street;
 pub mod terrain;
 mod window;
 pub mod workout;
+pub mod zeppelin;
 
 use std::collections::HashSet;
 
@@ -249,6 +250,7 @@ pub fn plugin(app: &mut App) {
         .init_resource::<Terrain>()
         .init_resource::<scenery::Plan>()
         .init_resource::<fireworks::Show>()
+        .init_resource::<zeppelin::Sky>()
         .init_resource::<dog::Dogs>()
         .insert_resource(ClearColor(scenery::GRASS))
         .init_resource::<GlobalAmbientLight>()
@@ -260,13 +262,15 @@ pub fn plugin(app: &mut App) {
                 night::load,
                 fireworks::load,
                 window::load,
+                zeppelin::load,
+                zeppelin::begin,
                 dog::load,
                 set_the_scene,
                 start_day,
             )
                 .chain(),
         )
-        .add_systems(OnEnter(Screen::NewDay), start_day)
+        .add_systems(OnEnter(Screen::NewDay), (start_day, zeppelin::begin))
         .add_systems(
             Update,
             (
@@ -298,6 +302,8 @@ pub fn plugin(app: &mut App) {
             (
                 fireworks::launch.run_if(in_state(Screen::Summary)),
                 fireworks::fly,
+                zeppelin::launch.run_if(in_state(Screen::Riding)),
+                zeppelin::fly.run_if(not(in_state(Screen::Paused))),
             )
                 .chain()
                 .after(follow),

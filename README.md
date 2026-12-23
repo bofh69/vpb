@@ -66,7 +66,8 @@ Your workout, FTP, trainer resistance and light are remembered between games.
 
 ## Day and night
 
-**Light** in the menu switches between day and night. At night the street lamps
+**Light** in the menu switches between day and night. By day, a zeppelin
+passes now and then. At night the street lamps
 and headlights are lit, and customers have a light by the door. Reaching
 the goal at night is celebrated with fireworks.
 
