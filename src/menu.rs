@@ -357,9 +357,9 @@ fn main_menu(
         }
         let help = if zwift_ride {
             [
-                "Paddles, left/right: steer      Shifters: change gear",
-                "A, bolt: throw      Z: throw hard, at windows",
-                "B: brake      Y: pause",
+                "Paddles out: steer      Shifters: change gear",
+                "Y, bolts: throw      Z: throw hard, at windows",
+                "Paddles in: brake      B: pause",
             ]
         } else if controller {
             [

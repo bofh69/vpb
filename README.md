@@ -92,12 +92,12 @@ the goal at night is celebrated with fireworks.
 
 | Key | Controller | Zwift Ride | |
 |---|---|---|---|
-| Left / Right (or A / D) | Left stick or D-pad | Paddles or left / right | Steer |
+| Left / Right (or A / D) | Left stick or D-pad | Paddles outwards, or left / right | Steer |
 | Up / Down | RB / LB | Right / left shifters | Shift up / down |
-| Space | A or RT | A or the bolts | Throw a paper to the left |
+| Space | A or RT | Y or the bolts | Throw a paper to the left |
 | E | X | Z | Throw hard, at a window |
-| Shift | LT or B | B | Brake |
-| Esc or P | Start | Y | Pause |
+| Shift | LT or B | Paddles inwards | Brake |
+| Esc or P | Start | B | Pause |
 | W / S | Right stick | Up / down | Pedal faster / slower, only without a trainer or sensor |
 
 In the menus, a controller uses the stick or D-pad, A to choose and B to go back.

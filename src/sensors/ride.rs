@@ -54,8 +54,8 @@ const DEAD: f32 = 0.25;
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Pressed {
     pub buttons: u32,
-    /// How far the left and right paddles are pushed, from 0 to 1. Which way
-    /// does not matter.
+    /// How far the left and right paddles are pushed: from -1, all the way in
+    /// towards the middle of the handlebars, to 1, all the way out.
     pub paddles: [f32; 2],
 }
 
@@ -82,13 +82,19 @@ impl RideButtons {
         self.now.buttons & buttons != 0
     }
 
-    /// From -1 for the left paddle to 1 for the right one.
-    pub fn paddles(&self) -> f32 {
+    /// Steering, by pushing the paddles out: from -1 for the left one to 1 for
+    /// the right one.
+    pub fn steer(&self) -> f32 {
         let [left, right] = self
             .now
             .paddles
             .map(|push| ((push - DEAD) / (1.0 - DEAD)).max(0.0));
         right - left
+    }
+
+    /// Whether a paddle is pushed in.
+    pub fn brakes(&self) -> bool {
+        self.now.paddles.iter().any(|push| *push < -DEAD)
     }
 
     /// The names of what is pressed, to see that it works.
@@ -98,13 +104,15 @@ impl RideButtons {
             .filter(|(button, _)| self.held(*button))
             .map(|(_, name)| *name)
             .collect();
-        let paddles = self.paddles();
-        if paddles != 0.0 {
-            names.push(if paddles < 0.0 {
-                "left paddle"
-            } else {
-                "right paddle"
-            });
+        for (push, inwards, outwards) in [
+            (self.now.paddles[0], "left paddle in", "left paddle out"),
+            (self.now.paddles[1], "right paddle in", "right paddle out"),
+        ] {
+            if push < -DEAD {
+                names.push(inwards);
+            } else if push > DEAD {
+                names.push(outwards);
+            }
         }
         names.join(", ")
     }
@@ -151,18 +159,21 @@ fn field<'a>(data: &mut &'a [u8]) -> Option<(u64, Value<'a>)> {
     Some((key >> 3, value))
 }
 
-/// Which paddle, and how far it is pushed. Zeros are left out of messages.
+/// Which paddle, and how far it is pushed to the right. Zeros are left out of messages.
 fn paddle(mut data: &[u8]) -> Option<(usize, f32)> {
     let (mut side, mut push) = (0, 0);
     while !data.is_empty() {
         match field(&mut data)? {
             (1, Value::Number(value)) => side = value,
             // Signed numbers alternate between positive and negative.
-            (2, Value::Number(value)) => push = value.div_ceil(2),
+            (2, Value::Number(value)) => push = (value >> 1) as i64 ^ -((value & 1) as i64),
             _ => {}
         }
     }
-    Some((usize::try_from(side).ok()?, (push as f32 / 100.0).min(1.0)))
+    Some((
+        usize::try_from(side).ok()?,
+        (push as f32 / 100.0).clamp(-1.0, 1.0),
+    ))
 }
 
 /// Reads a message. `None` if it is not about the buttons, or broken.
@@ -181,7 +192,8 @@ pub fn decode(message: &[u8]) -> Option<Pressed> {
             (3, Value::Bytes(data)) => {
                 let (side, push) = paddle(data)?;
                 if let Some(paddle) = pressed.paddles.get_mut(side) {
-                    *paddle = push;
+                    // To the left is out for the left one.
+                    *paddle = if side == 0 { -push } else { push };
                 }
             }
             _ => {}
@@ -239,8 +251,11 @@ mod tests {
         let paddles = |rest: &[u8]| decode(&[&IDLE, rest].concat()).unwrap().paddles;
         // The left one all the way, as -100.
         assert_eq!(paddles(&[0x1A, 3, 0x10, 0xC7, 0x01]), [1.0, 0.0]);
-        // The right one a bit, as 10.
+        // The other way, as 100.
+        assert_eq!(paddles(&[0x1A, 3, 0x10, 0xC8, 0x01]), [-1.0, 0.0]);
+        // The right one a bit, as 10 and -10.
         assert_eq!(paddles(&[0x1A, 4, 0x08, 1, 0x10, 20]), [0.0, 0.1]);
+        assert_eq!(paddles(&[0x1A, 4, 0x08, 1, 0x10, 19]), [0.0, -0.1]);
         // At rest, along with two that do not exist.
         let rest = [0x1A, 0, 0x1A, 2, 8, 1, 0x1A, 2, 8, 2, 0x1A, 2, 8, 3];
         assert_eq!(paddles(&rest), [0.0, 0.0]);
@@ -287,18 +302,24 @@ mod tests {
     }
 
     #[test]
-    fn paddles_have_a_dead_zone() {
+    fn paddles_steer_and_brake() {
         let mut ride = RideButtons::default();
         let mut push = |left, right| {
             ride.update(Pressed {
                 buttons: 0,
                 paddles: [left, right],
             });
-            ride.paddles()
+            (ride.steer(), ride.brakes())
         };
-        assert_eq!(push(0.2, 0.0), 0.0);
-        assert_eq!(push(1.0, 0.0), -1.0);
-        assert!((0.3..0.4).contains(&push(0.0, 0.5)));
+        // They have a dead zone.
+        assert_eq!(push(0.2, -0.2), (0.0, false));
+        assert_eq!(push(1.0, 0.0), (-1.0, false));
+        assert_eq!(push(0.0, 1.0), (1.0, false));
+        assert!((0.3..0.4).contains(&push(0.0, 0.5).0));
+        assert_eq!(push(-1.0, 0.0), (0.0, true));
+        assert_eq!(push(0.0, -1.0), (0.0, true));
+        // Steering while braking.
+        assert_eq!(push(1.0, -1.0), (-1.0, true));
     }
 
     #[test]

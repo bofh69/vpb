@@ -179,7 +179,7 @@ fn use_zwift_ride(
         (KeyCode::ArrowRight, ride::RIGHT),
         (KeyCode::ArrowUp, if riding { 0x1000 } else { ride::UP }),
         (KeyCode::ArrowDown, if riding { 0x100 } else { ride::DOWN }),
-        (KeyCode::Space, 0x4000),
+        (KeyCode::Space, ride::Y),
         (KeyCode::KeyE, ride::Z),
         (KeyCode::Enter, ride::A),
         (KeyCode::Escape, ride::B),

@@ -79,9 +79,9 @@ pub fn read(
     let new = ride.take_new();
     let ride_pressed = |buttons: u32| new & buttons != 0;
     let ride_held = |button: u32| f32::from(ride.held(button));
-    steer += ride_held(ride::RIGHT) - ride_held(ride::LEFT) + ride.paddles();
+    steer += ride_held(ride::RIGHT) - ride_held(ride::LEFT) + ride.steer();
     cadence += ride_held(ride::UP) - ride_held(ride::DOWN);
-    brake |= ride.held(ride::B);
+    brake |= ride.brakes();
 
     let mut stick = [false; 4];
     for i in 0..4 {
@@ -102,13 +102,13 @@ pub fn read(
         throw: keys.just_pressed(KeyCode::Space)
             || pad_pressed(Button::South)
             || pad_pressed(Button::RightTrigger2)
-            || ride_pressed(ride::A | ride::BOLTS),
+            || ride_pressed(ride::Y | ride::BOLTS),
         throw_hard: keys.just_pressed(KeyCode::KeyE)
             || pad_pressed(Button::West)
             || ride_pressed(ride::Z),
         pause: keys.any_just_pressed([KeyCode::Escape, KeyCode::KeyP])
             || pad_pressed(Button::Start)
-            || ride_pressed(ride::Y),
+            || ride_pressed(ride::B),
         up: keys.just_pressed(KeyCode::ArrowUp)
             || pad_pressed(Button::DPadUp)
             || stick[0]
@@ -131,7 +131,7 @@ pub fn read(
         back: keys.just_pressed(KeyCode::Escape)
             || pad_pressed(Button::East)
             || pad_pressed(Button::Start)
-            || ride_pressed(ride::B | ride::Y),
+            || ride_pressed(ride::B),
     };
 }
 
@@ -250,11 +250,12 @@ mod tests {
             (pad.update(), pad.update())
         };
         for (button, wish) in [
-            (ride::A, (|c| c.throw && c.choose) as fn(&Controls) -> bool),
+            (ride::A, (|c| c.choose && !c.throw) as fn(&Controls) -> bool),
+            (ride::Y, |c| c.throw && !c.throw_hard && !c.pause && !c.back),
             (0x400, |c| c.throw && !c.choose),
             (0x4000, |c| c.throw && !c.choose),
             (ride::Z, |c| c.throw_hard && !c.throw),
-            (ride::Y, |c| c.pause && c.back),
+            (ride::B, |c| c.pause && c.back && !c.brake),
             (0x100, |c| c.shift_down && !c.down),
             (0x200, |c| c.shift_down && !c.down),
             (0x1000, |c| c.shift_up && !c.up),
@@ -269,10 +270,13 @@ mod tests {
             assert!(!wish(&held), "{button:#x} held");
             assert_eq!(press(0, [0.0; 2]).0, Controls::default());
         }
-        let (first, held) = press(ride::B, [0.0; 2]);
-        assert!(first.back && !held.back && first.brake && held.brake);
+        for paddles in [[-1.0, 0.0], [0.0, -1.0]] {
+            let (first, held) = press(0, paddles);
+            assert!(first.brake && held.brake && held.steer == 0.0);
+        }
         assert_eq!(press(ride::LEFT, [0.0; 2]).1.steer, -1.0);
         assert_eq!(press(0, [1.0, 0.0]).1.steer, -1.0);
+        assert!(!press(0, [1.0, 0.0]).1.brake);
         assert_eq!(press(0, [0.0, 1.0]).1.steer, 1.0);
     }
 
