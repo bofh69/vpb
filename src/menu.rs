@@ -355,23 +355,28 @@ fn main_menu(
                 RED,
             );
         }
-        let help = if zwift_ride {
+        let shift = if round.settings.erg {
+            "change power"
+        } else {
+            "change gear"
+        };
+        let help: [String; 3] = if zwift_ride {
             [
-                "Paddles out: steer      Shifters: change gear",
-                "Y, bolts: throw      Z: throw hard, at windows",
-                "Paddles in: brake      B: pause",
+                format!("Paddles out: steer      Shifters: {shift}"),
+                "Z, bolts: throw      Y: throw hard, at windows".into(),
+                "Paddles in: brake      B: pause".into(),
             ]
         } else if controller {
             [
-                "Left stick: steer      LB/RB: change gear",
-                "A: throw      X: throw hard, at windows",
-                "LT: brake      Start: pause",
+                format!("Left stick: steer      LB/RB: {shift}"),
+                "A: throw      X: throw hard, at windows".into(),
+                "LT: brake      Start: pause".into(),
             ]
         } else {
             [
-                "Left/Right: steer      Up/Down: change gear",
-                "Space: throw      E: throw hard, at windows",
-                "Shift: brake      Esc: pause",
+                format!("Left/Right: steer      Up/Down: {shift}"),
+                "Space: throw      E: throw hard, at windows".into(),
+                "Shift: brake      Esc: pause".into(),
             ]
         };
         for line in help {

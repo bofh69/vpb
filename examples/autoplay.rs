@@ -179,8 +179,8 @@ fn use_zwift_ride(
         (KeyCode::ArrowRight, ride::RIGHT),
         (KeyCode::ArrowUp, if riding { 0x1000 } else { ride::UP }),
         (KeyCode::ArrowDown, if riding { 0x100 } else { ride::DOWN }),
-        (KeyCode::Space, ride::Y),
-        (KeyCode::KeyE, ride::Z),
+        (KeyCode::Space, ride::Z),
+        (KeyCode::KeyE, ride::Y),
         (KeyCode::Enter, ride::A),
         (KeyCode::Escape, ride::B),
     ] {
@@ -347,6 +347,7 @@ fn play(
                     "result: {:?}, score {}, {} papers left",
                     round.result, round.score, day.papers
                 );
+                info!("rode {:.0} s and {:.0} m", round.seconds, round.metres);
                 info!("{} broken windows", day.broken_windows());
                 info!("{:.0} frames per second", script.frames as f32 / since);
                 advance(&mut script);

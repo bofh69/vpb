@@ -72,6 +72,15 @@ impl Workout {
         self.parts.iter().map(|part| part.seconds).sum()
     }
 
+    /// How much is left at a time of the part it is in, in seconds.
+    pub fn left_at(&self, seconds: f32) -> Option<f32> {
+        let mut end = 0.0;
+        self.parts.iter().find_map(|part| {
+            end += part.seconds;
+            (seconds < end).then_some(end - seconds)
+        })
+    }
+
     /// The effort at a time, or `None` in free parts and after the end.
     pub fn effort_at(&self, seconds: f32) -> Option<f32> {
         let mut start = 0.0;

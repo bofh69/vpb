@@ -102,10 +102,10 @@ pub fn read(
         throw: keys.just_pressed(KeyCode::Space)
             || pad_pressed(Button::South)
             || pad_pressed(Button::RightTrigger2)
-            || ride_pressed(ride::Y | ride::BOLTS),
+            || ride_pressed(ride::Z | ride::BOLTS),
         throw_hard: keys.just_pressed(KeyCode::KeyE)
             || pad_pressed(Button::West)
-            || ride_pressed(ride::Z),
+            || ride_pressed(ride::Y),
         pause: keys.any_just_pressed([KeyCode::Escape, KeyCode::KeyP])
             || pad_pressed(Button::Start)
             || ride_pressed(ride::B),
@@ -251,10 +251,10 @@ mod tests {
         };
         for (button, wish) in [
             (ride::A, (|c| c.choose && !c.throw) as fn(&Controls) -> bool),
-            (ride::Y, |c| c.throw && !c.throw_hard && !c.pause && !c.back),
+            (ride::Z, |c| c.throw && !c.throw_hard && !c.pause && !c.back),
             (0x400, |c| c.throw && !c.choose),
             (0x4000, |c| c.throw && !c.choose),
-            (ride::Z, |c| c.throw_hard && !c.throw),
+            (ride::Y, |c| c.throw_hard && !c.throw),
             (ride::B, |c| c.pause && c.back && !c.brake),
             (0x100, |c| c.shift_down && !c.down),
             (0x200, |c| c.shift_down && !c.down),

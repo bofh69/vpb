@@ -45,7 +45,7 @@ few turns or put on the strap to wake a sensor up.
   cadence, gear and hill, and sets that, between 25 and 600 W.
 - **ERG, steady power**: the trainer holds the workout's power, whatever your
   cadence. Where no workout decides it, it holds the **ERG power** from the menu.
-  The shifters change it, 5 % at a time. The speed comes from the power
+  The shifters change it, 5 % at a time, up to half as much again. The speed comes from the power
   and the hill, and pedalling faster than you usually do gives some extra.
 
 **Trainer resistance** scales the load, but not the ERG power from the menu.
@@ -73,6 +73,8 @@ downhills, and an easy endurance pace is flat. There is a workout to try in
   way up and up on the way down, until your power matches the target shown.
 - Each hill is as long as it takes to ride at the target. If you ride slower or
   faster than that, its time changes.
+- **Interval left** counts down to the next change in the workout. It is the time at
+  the target, so it goes slower if you do.
 - The workout is spread over the seven days, so a long one gives longer streets.
 - A dog that chases you takes you off the target. **Dogs during the workout** in
   the same menu turns them off.
@@ -94,8 +96,8 @@ the goal at night is celebrated with fireworks.
 |---|---|---|---|
 | Left / Right (or A / D) | Left stick or D-pad | Paddles outwards, or left / right | Steer |
 | Up / Down | RB / LB | Right / left shifters | Shift up / down |
-| Space | A or RT | Y or the bolts | Throw a paper to the left |
-| E | X | Z | Throw hard, at a window |
+| Space | A or RT | Z or the bolts | Throw a paper to the left |
+| E | X | Y | Throw hard, at a window |
 | Shift | LT or B | Paddles inwards | Brake |
 | Esc or P | Start | B | Pause |
 | W / S | Right stick | Up / down | Pedal faster / slower, only without a trainer or sensor |
@@ -128,6 +130,7 @@ same places. It can be connected at any time.
 cargo test
 cargo run --example scan                 # Lists the trainers and sensors it finds
 cargo run --example zwift_ride           # Shows which buttons are pressed on a Zwift Ride
+cargo run --example benchmark -- 1920x1080 night   # Measures how fast the game is drawn
 cargo run --example fake_trainer         # A pretend WiFi trainer with a rider
 cargo run --example autoplay -- /tmp "Fake trainer" examples/hills.zwo   # Plays a day, saves screenshots; add "night" for a night, "erg" for ERG mode,
                                          # "controller" or "zwift" to use a pretend one
@@ -138,6 +141,8 @@ cargo run --example autoplay -- /tmp "Fake trainer" examples/hills.zwo   # Plays
   its own thread.
 - `src/game/`: the street's rules, workouts and hills, speed and load, graphics
   and HUD.
+- `src/game/view.rs` picks the resolution the street is drawn in, so that the
+  computer keeps up, and `shading.rs` replaces Bevy's lighting with a quicker one.
 - `src/controls.rs`: the keyboard, controllers and Zwift Ride.
 - `src/menu.rs`: the menus.
 

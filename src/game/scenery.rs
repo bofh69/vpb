@@ -3,7 +3,7 @@
 
 use std::{collections::VecDeque, f32::consts::FRAC_PI_2};
 
-use bevy::prelude::*;
+use bevy::{light::NotShadowCaster, prelude::*};
 use rand::RngExt;
 
 use super::{
@@ -212,7 +212,7 @@ impl Builder<'_, '_, '_> {
         material: &Handle<StandardMaterial>,
         transform: Transform,
         marker: Option<usize>,
-    ) {
+    ) -> EntityCommands<'_> {
         let mut entity = self.commands.spawn((
             OfTheDay,
             Mesh3d(self.art.cube.clone()),
@@ -222,6 +222,7 @@ impl Builder<'_, '_, '_> {
         if let Some(lot) = marker {
             entity.insert(Marker(lot));
         }
+        entity
     }
 
     /// Covers a part of the ground, given as middle and size along x and z, up
@@ -243,7 +244,9 @@ impl Builder<'_, '_, '_> {
                 THICKNESS,
                 length * self.terrain.stretch(z),
             ));
-        self.cube(material, transform, marker);
+        // Nothing is below the ground.
+        self.cube(material, transform, marker)
+            .insert(NotShadowCaster);
     }
 
     /// The road and the ground on both sides.

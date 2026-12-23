@@ -8,15 +8,21 @@ mod hud;
 mod night;
 pub mod physics;
 mod scenery;
+mod shading;
 pub mod street;
 pub mod terrain;
+pub mod view;
 mod window;
 pub mod workout;
 pub mod zeppelin;
 
 use std::collections::HashSet;
 
-use bevy::{camera::ScalingMode, light::CascadeShadowConfigBuilder, prelude::*};
+use bevy::{
+    camera::ScalingMode,
+    light::{CascadeShadowConfigBuilder, ShadowFilteringMethod},
+    prelude::*,
+};
 use rand::RngExt;
 
 use crate::{
@@ -70,6 +76,9 @@ pub struct Round {
     /// The workout as hills, for the whole week.
     profile: Vec<Tile>,
     pub result: DayResult,
+    /// How long the rider has ridden since the first day, in seconds and metres.
+    pub seconds: f32,
+    pub metres: f32,
 }
 
 impl Default for Round {
@@ -97,6 +106,8 @@ impl Round {
             workout,
             profile,
             result: DayResult::default(),
+            seconds: 0.0,
+            metres: 0.0,
         }
     }
 
@@ -274,6 +285,7 @@ pub fn plugin(app: &mut App) {
         .init_resource::<fireworks::Show>()
         .init_resource::<zeppelin::Sky>()
         .init_resource::<dog::Dogs>()
+        .init_resource::<view::Quality>()
         .insert_resource(ClearColor(scenery::GRASS))
         .init_resource::<GlobalAmbientLight>()
         .add_plugins(hud::plugin)
@@ -289,6 +301,7 @@ pub fn plugin(app: &mut App) {
                 dog::load,
                 cat::load,
                 set_the_scene,
+                view::begin,
                 start_day,
             )
                 .chain(),
@@ -319,6 +332,7 @@ pub fn plugin(app: &mut App) {
                     .after(follow),
             ),
         )
+        .add_systems(Update, (shading::replace, view::adapt))
         .add_systems(OnEnter(Screen::Paused), light_load)
         .add_systems(OnEnter(Screen::Summary), (light_load, fireworks::begin))
         .add_systems(
@@ -348,6 +362,7 @@ fn set_the_scene(
 ) {
     commands.spawn((
         Camera3d::default(),
+        ShadowFilteringMethod::Hardware2x2,
         Projection::from(OrthographicProjection {
             scaling_mode: ScalingMode::FixedVertical {
                 viewport_height: 21.0,
@@ -432,13 +447,14 @@ fn ride(
     time: Res<Time>,
     controls: Res<Controls>,
     mut sensors: ResMut<Sensors>,
-    round: Res<Round>,
+    mut round: ResMut<Round>,
     art: Res<Art>,
     terrain: Res<Terrain>,
     mut day: ResMut<Day>,
     rider: Single<(&mut Rider, &mut Transform)>,
 ) {
     let seconds = time.delta_secs();
+    round.seconds += seconds;
     let (mut rider, mut transform) = rider.into_inner();
 
     let erg = round.is_erg(&sensors);
@@ -468,6 +484,10 @@ fn ride(
     let grade = terrain.grade(transform.translation.z);
     let effort = terrain.effort(transform.translation.z);
     let watts = round.erg_power(effort) * rider.intensity;
+    if erg && shift != 0 {
+        let share = rider.intensity * 100.0;
+        day.say(format!("Power {watts:.0} W ({share:.0} %)"));
+    }
 
     // Lying on the ground.
     rider.safe = (rider.safe - seconds).max(0.0);
@@ -531,6 +551,7 @@ fn ride(
     let x = transform.translation.x + rider.lean * STEER_SPEED * seconds;
     transform.translation.x = x.clamp(street::LEFTMOST, street::RIGHTMOST);
     transform.translation.z -= rider.speed * seconds;
+    round.metres += rider.speed * seconds;
     transform.translation.y = terrain.height(transform.translation.z);
     let tilt = terrain.tilt(transform.translation.z);
     rider.pitch = rider.pitch.slerp(tilt, 1.0 - (-seconds * 8.0).exp());

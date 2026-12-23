@@ -17,6 +17,8 @@ enum Field {
     HeartRate,
     Hill,
     Target,
+    Interval,
+    Ridden,
     Score,
     Status,
     Message,
@@ -99,6 +101,7 @@ fn spawn(mut commands: Commands) {
                 children![
                     text(Field::Power, 40.0, yellow),
                     text(Field::Target, 22.0, DIM),
+                    text(Field::Interval, 22.0, DIM),
                     text(Field::HeartRate, 40.0, red),
                 ],
             ),
@@ -112,6 +115,7 @@ fn spawn(mut commands: Commands) {
                 children![
                     text(Field::Score, 30.0, Color::WHITE),
                     text(Field::Status, 20.0, DIM),
+                    text(Field::Ridden, 20.0, DIM),
                     (
                         Node {
                             width: px(260),
@@ -198,6 +202,15 @@ fn update(
                 Some(watts) => format!("Target {watts:.0} W"),
                 None => "Free ride".into(),
             },
+            // Rounded up, to reach zero when the part ends.
+            Field::Interval => terrain.left(z).map_or_else(String::new, |left| {
+                format!("Interval left {}", clock(left.ceil()))
+            }),
+            Field::Ridden => format!(
+                "Time {}   {:.2} km",
+                clock(round.seconds),
+                round.metres / 1000.0
+            ),
             Field::Status if round.workout.is_some() => {
                 format!("{}   Papers {}", DAYS[round.day], day.papers)
             }
@@ -227,6 +240,12 @@ fn update(
     progress.width = percent(share * 100.0);
 }
 
+/// Minutes and seconds.
+fn clock(seconds: f32) -> String {
+    let seconds = seconds as u32;
+    format!("{}:{:02}", seconds / 60, seconds % 60)
+}
+
 fn hill(grade: f32) -> String {
     let percent = grade * 100.0;
     if percent.abs() < 0.25 {
@@ -252,5 +271,17 @@ fn warning(sensors: &Sensors) -> String {
         String::new()
     } else {
         format!("{}: connecting...", lost.join(", "))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clocks() {
+        assert_eq!(clock(0.9), "0:00");
+        assert_eq!(clock(65.0), "1:05");
+        assert_eq!(clock(4503.7), "75:03");
     }
 }

@@ -27,6 +27,10 @@ pub struct Tile {
     pub grade: f32,
     /// The workout's effort here, as a share of FTP.
     pub effort: Option<f32>,
+    /// How much is left of the workout's current part where the tile begins,
+    /// and how long the tile takes at the target. In seconds.
+    left: Option<f32>,
+    seconds: f32,
 }
 
 /// How steep the road is for an effort. An easy endurance pace is flat.
@@ -54,8 +58,14 @@ pub fn profile(workout: &Workout, ftp: f32) -> Vec<Tile> {
         let steepest = physics::grade_at(power, SLOWEST);
         let grade = effort.map_or(0.0, grade_for).min(steepest);
         let speed = physics::speed_from_power(power, grade).max(1.5);
-        tiles.push(Tile { grade, effort });
-        seconds += TILE / speed;
+        let took = TILE / speed;
+        tiles.push(Tile {
+            grade,
+            effort,
+            left: workout.left_at(seconds),
+            seconds: took,
+        });
+        seconds += took;
     }
     let sharp: Vec<f32> = tiles.iter().map(|tile| tile.grade).collect();
     for (i, tile) in tiles.iter_mut().enumerate() {
@@ -126,6 +136,14 @@ impl Terrain {
 
     pub fn effort(&self, z: f32) -> Option<f32> {
         self.tile(z).effort
+    }
+
+    /// How long the workout's current part goes on, in seconds, for a rider who
+    /// keeps to the target.
+    pub fn left(&self, z: f32) -> Option<f32> {
+        let tile = self.tile(z);
+        let ridden = Self::along(z).rem_euclid(1.0) * tile.seconds;
+        Some((tile.left? - ridden).max(0.0))
     }
 
     /// The grade at a place, changing evenly from tile to tile.
@@ -295,5 +313,31 @@ mod tests {
     fn pieces_cover_a_stretch() {
         let pieces = Terrain::pieces(-12.0, -28.0);
         assert_eq!(pieces, [(-14.0, 4.0), (-20.0, 8.0), (-26.0, 4.0)]);
+    }
+
+    #[test]
+    fn counts_down_each_part() {
+        let workout = Workout::parse(
+            "<workout_file><workout><SteadyState Duration='60' Power='0.6'/><SteadyState Duration='40' Power='0.9'/></workout></workout_file>",
+            "two",
+        )
+        .unwrap();
+        assert_eq!(workout.left_at(59.0), Some(1.0));
+        assert_eq!(workout.left_at(60.0), Some(40.0));
+        assert_eq!(workout.left_at(100.0), None);
+
+        let terrain = Terrain::new(&profile(&workout, 200.0), 0, 100);
+        let start = Terrain::middle(0) + TILE / 2.0;
+        let lefts: Vec<f32> = (0..1500)
+            .map_while(|i| terrain.left(start - 0.01 - i as f32 * 0.5))
+            .collect();
+        assert!((lefts[0] - 60.0).abs() < 0.1, "{}", lefts[0]);
+        // Up only once, when the second part begins, and never in leaps.
+        let ups = lefts.windows(2).filter(|pair| pair[1] > pair[0] + 0.01);
+        assert_eq!(ups.count(), 1);
+        let down = |pair: &[f32]| pair[0] - pair[1] < 0.3;
+        assert!(lefts.windows(2).all(down));
+        assert!(lefts[lefts.len() - 1] < 0.5);
+        assert_eq!(Terrain::default().left(0.0), None);
     }
 }

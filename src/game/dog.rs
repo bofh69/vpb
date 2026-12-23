@@ -10,9 +10,13 @@ use super::{
     sound, street,
     terrain::Terrain,
 };
+use crate::sensors::Sensors;
 
 /// How much more power than before it takes to get away.
 const HARDER: f32 = 1.3;
+/// In ERG mode the shifters go to 150 % of the power asked for, and the dog must
+/// be possible to get away from with less.
+const HARDEST_ERG: f32 = 1.4;
 /// Nobody has to ride harder than this, as a share of FTP.
 const HARDEST: f32 = 1.5;
 /// What even the slowest rider has to do, in watts.
@@ -39,6 +43,8 @@ pub struct Dogs {
     all: Vec<usize>,
     /// The rider's power for the last while, to compare with.
     usual: f32,
+    /// The rider's intensity in ERG mode, before the chase.
+    intensity: f32,
 }
 
 impl Dogs {
@@ -47,6 +53,7 @@ impl Dogs {
             all: lots.clone(),
             lots: lots.into(),
             usual: 0.0,
+            intensity: 1.0,
         }
     }
 
@@ -74,6 +81,14 @@ impl Chase {
             tired: 0.0,
             speed: physics::speed_from_power(power, grade),
         }
+    }
+
+    /// In ERG mode the workout decides the power, so what it takes follows that.
+    /// `watts` is what it asks for now, and `intensity` what the rider had
+    /// chosen when the dog came.
+    fn follow_erg(&mut self, watts: f32, intensity: f32, ftp: f32) {
+        let share = (intensity * HARDER).min(HARDEST_ERG);
+        self.power = (watts * share).min(ftp * HARDEST);
     }
 
     /// Tires the dog, and gives its speed.
@@ -235,6 +250,7 @@ pub fn chase(
     mut round: ResMut<Round>,
     mut day: ResMut<Day>,
     mut dogs: ResMut<Dogs>,
+    sensors: Res<Sensors>,
     rider: Single<(&mut Rider, &Transform)>,
     mut all: Query<(&mut Dog, &mut Transform), Without<Rider>>,
 ) {
@@ -256,7 +272,11 @@ pub fn chase(
     if day.chase.is_none() && rider.crashed <= 0.0 {
         let power = physics::power_at(rider.speed, terrain.grade(at.y)).max(0.0);
         dogs.usual += (power - dogs.usual) * (1.0 - (-seconds / 5.0).exp());
+        dogs.intensity = rider.intensity;
     }
+    let erg = round
+        .is_erg(&sensors)
+        .then(|| round.erg_power(terrain.effort(at.y)));
 
     for (mut dog, mut transform) in &mut all {
         let mut place = transform.translation.xz();
@@ -268,7 +288,13 @@ pub fn chase(
                 if at.y < place.y - 1.0 {
                     if free && rider.speed > 1.0 && place.y - at.y < 6.0 {
                         dog.state = State::RunningOut;
-                        day.chase = Some(Chase::new(dogs.usual, ftp, terrain.grade(at.y)));
+                        let grade = terrain.grade(at.y);
+                        let mut chase = Chase::new(dogs.usual, ftp, grade);
+                        if let Some(watts) = erg {
+                            chase.follow_erg(watts, dogs.intensity, ftp);
+                            chase.speed = physics::speed_from_power(chase.power, grade);
+                        }
+                        day.chase = Some(chase);
                         day.say("A dog! Ride faster!");
                         sound(&mut commands, &art.bark);
                     } else {
@@ -293,6 +319,9 @@ pub fn chase(
                     dog.state = State::Finished;
                     continue;
                 };
+                if let Some(watts) = erg {
+                    chase.follow_erg(watts, dogs.intensity, ftp);
+                }
                 dog.speed = chase.step(rider.speed, terrain.grade(place.y), seconds);
                 place.y = (place.y - dog.speed * seconds).min(at.y + LONGEST_GAP);
                 place.x += (at.x - place.x) * (1.0 - (-seconds * 2.0).exp());
@@ -415,6 +444,20 @@ mod tests {
         // An uphill asks for less speed, not more power.
         let chase = Chase::new(200.0, 200.0, 0.0);
         assert!(Chase::new(200.0, 200.0, 0.06).speed < chase.speed * 0.7);
+    }
+
+    #[test]
+    fn the_shifters_are_enough_in_erg_mode() {
+        // It came at the end of a hard interval, and then an easy one began.
+        let mut chase = Chase::new(240.0, 200.0, 0.0);
+        chase.follow_erg(80.0, 1.0, 200.0);
+        assert_eq!(chase.power, 104.0);
+        // Even for those who had already turned the power up.
+        chase.follow_erg(80.0, 1.4, 200.0);
+        let speed = physics::erg_speed(80.0 * 1.5, 0.0, Some(80.0), 80.0);
+        assert!(ride(&mut chase, 0.0, |_| speed).is_some());
+        chase.follow_erg(300.0, 1.0, 200.0);
+        assert_eq!(chase.power, 300.0);
     }
 
     #[test]
