@@ -14,6 +14,7 @@ use bevy::{
 
 use crate::{
     Screen,
+    controls::Controls,
     game::{DAYS, Round, terrain, workout::Workout},
     sensors::{ConnectionState, Device, DeviceId, Sensors, Slot},
     settings,
@@ -128,6 +129,10 @@ pub fn plugin(app: &mut App) {
             (
                 navigate,
                 act,
+                (redraw_main_menu, main_menu)
+                    .chain()
+                    .run_if(in_state(Screen::Menu))
+                    .run_if(controller_changed),
                 devices.run_if(in_state(Screen::Devices)),
                 (take_file, workout_screen)
                     .chain()
@@ -279,7 +284,27 @@ fn build(commands: &mut Commands, screen: Screen, width: f32, fill: impl FnOnce(
         });
 }
 
-fn main_menu(mut commands: Commands, round: Res<Round>, sensors: Res<Sensors>) {
+/// Whether the help should be about something else than it was.
+fn controller_changed(
+    new: Query<(), Added<Gamepad>>,
+    mut gone: RemovedComponents<Gamepad>,
+) -> bool {
+    gone.read().count() > 0 || !new.is_empty()
+}
+
+fn redraw_main_menu(mut commands: Commands, old: Query<Entity, With<Menu>>) {
+    for menu in &old {
+        commands.entity(menu).despawn();
+    }
+}
+
+fn main_menu(
+    mut commands: Commands,
+    round: Res<Round>,
+    sensors: Res<Sensors>,
+    pads: Query<(), With<Gamepad>>,
+) {
+    let controller = !pads.is_empty();
     build(&mut commands, Screen::Menu, 620.0, |menu| {
         menu.text("VIRTUAL PAPER BOY", 46.0, Color::srgb(1.0, 0.85, 0.3));
         menu.text("Deliver to the houses with a red mat", 20.0, DIM);
@@ -294,10 +319,31 @@ fn main_menu(mut commands: Commands, round: Res<Round>, sensors: Res<Sensors>) {
         menu.setting(&round, Action::Light);
         menu.item("Quit", Action::Quit);
         if !sensors.has_rider() {
-            menu.text("No trainer or sensor: W and S set your cadence", 18.0, RED);
+            let how = if controller {
+                "right stick sets"
+            } else {
+                "W and S set"
+            };
+            menu.text(
+                format!("No trainer or sensor: {how} your cadence"),
+                18.0,
+                RED,
+            );
         }
-        menu.text("Left/Right: steer      Up/Down: change gear", 18.0, DIM);
-        menu.text("Space: throw      Shift: brake      Esc: pause", 18.0, DIM);
+        let help = if controller {
+            [
+                "Left stick: steer      LB/RB: change gear",
+                "A: throw      LT: brake      Start: pause",
+            ]
+        } else {
+            [
+                "Left/Right: steer      Up/Down: change gear",
+                "Space: throw      Shift: brake      Esc: pause",
+            ]
+        };
+        for line in help {
+            menu.text(line, 18.0, DIM);
+        }
     });
 }
 
@@ -573,7 +619,7 @@ fn workout_screen(
 }
 
 fn navigate(
-    keys: Res<ButtonInput<KeyCode>>,
+    controls: Res<Controls>,
     screen: Res<State<Screen>>,
     round: Res<Round>,
     items: Query<&Item>,
@@ -584,29 +630,26 @@ fn navigate(
     if count == 0 {
         return;
     }
-    if keys.just_pressed(KeyCode::ArrowDown) {
+    if controls.down {
         cursor.0 = (cursor.0 + 1) % count;
     }
-    if keys.just_pressed(KeyCode::ArrowUp) {
+    if controls.up {
         cursor.0 = (cursor.0 + count - 1) % count;
     }
-    if keys.any_just_pressed([KeyCode::Enter, KeyCode::NumpadEnter])
+    if controls.choose
         && let Some(item) = items.iter().find(|item| item.index == cursor.0)
     {
         activate.write(Activate(item.action.clone(), How::Choose));
     }
-    for (key, how) in [
-        (KeyCode::ArrowLeft, How::Less),
-        (KeyCode::ArrowRight, How::More),
-    ] {
-        if keys.just_pressed(key)
+    for (pressed, how) in [(controls.left, How::Less), (controls.right, How::More)] {
+        if pressed
             && let Some(item) = items.iter().find(|item| item.index == cursor.0)
             && item.action.setting(&round).is_some()
         {
             activate.write(Activate(item.action.clone(), how));
         }
     }
-    if keys.just_pressed(KeyCode::Escape) {
+    if controls.back {
         match screen.get() {
             Screen::Devices | Screen::Workout => {
                 activate.write(Activate(Action::MainMenu, How::Choose));

@@ -1,7 +1,7 @@
 //! Plays the game by pressing its keys and saves screenshots, to check that the
 //! whole program works:
 //!
-//!     cargo run --example autoplay -- <folder> [device name] [workout file] [night]
+//!     cargo run --example autoplay -- <folder> [device name] [workout file] [night] [controller]
 //!
 //! With a device name, it first waits for that trainer and uses it.
 //! With a workout it also rides away from dogs, without one it ignores them.
@@ -10,13 +10,19 @@
 use std::{path::PathBuf, time::Duration};
 
 use bevy::{
-    input::InputSystems,
+    input::{
+        InputSystems,
+        gamepad::{
+            GamepadConnection, GamepadConnectionEvent, RawGamepadAxisChangedEvent,
+            RawGamepadButtonChangedEvent, RawGamepadEvent,
+        },
+    },
     picking::PickingSettings,
     prelude::*,
     render::view::screenshot::{Screenshot, save_to_disk},
 };
 use vpb::{
-    Screen,
+    Screen, controls,
     game::{Day, Rider, Round, Solid, physics, street, terrain::Terrain, workout::Workout},
     sensors::{ConnectionState, Sensors, Slot},
     settings::Settings,
@@ -45,7 +51,7 @@ fn main() -> AppExit {
     let night = std::env::args().any(|argument| argument == "night");
     let mut arguments = std::env::args()
         .skip(1)
-        .filter(|argument| argument != "night");
+        .filter(|argument| argument != "night" && argument != "controller");
     let folder = PathBuf::from(arguments.next().expect("a folder for the screenshots"));
     let device = arguments.next();
     let workout = arguments
@@ -76,9 +82,66 @@ fn main() -> AppExit {
     .insert_resource(PickingSettings {
         is_enabled: false,
         ..default()
-    })
-    .add_systems(PreUpdate, play.after(InputSystems));
+    });
+    let play = play.after(InputSystems).before(controls::read);
+    if std::env::args().any(|argument| argument == "controller") {
+        app.add_systems(Startup, plug_in)
+            .add_systems(PreUpdate, (play, use_controller).chain());
+    } else {
+        app.add_systems(PreUpdate, play);
+    }
     app.run()
+}
+
+#[derive(Resource)]
+struct Pad(Entity);
+
+/// Connects a pretend controller.
+fn plug_in(mut commands: Commands, mut events: MessageWriter<GamepadConnectionEvent>) {
+    let pad = commands.spawn_empty().id();
+    commands.insert_resource(Pad(pad));
+    let connection = GamepadConnection::Connected {
+        name: "Pretend controller".into(),
+        vendor_id: None,
+        product_id: None,
+    };
+    events.write(GamepadConnectionEvent::new(pad, connection));
+}
+
+/// Does on the controller what was about to be done with the keys.
+fn use_controller(
+    pad: Res<Pad>,
+    screen: Res<State<Screen>>,
+    mut keys: ResMut<ButtonInput<KeyCode>>,
+    mut events: MessageWriter<RawGamepadEvent>,
+) {
+    let value = |key: KeyCode| f32::from(keys.pressed(key));
+    let riding = *screen.get() == Screen::Riding;
+    let (up, down) = (value(KeyCode::ArrowUp), value(KeyCode::ArrowDown));
+    let menu = |value: f32| if riding { 0.0 } else { value };
+    let gear = |value: f32| if riding { value } else { 0.0 };
+    for (axis, value) in [
+        (
+            GamepadAxis::LeftStickX,
+            value(KeyCode::ArrowRight) - value(KeyCode::ArrowLeft),
+        ),
+        (GamepadAxis::LeftStickY, menu(up - down)),
+        (GamepadAxis::RightStickY, value(KeyCode::KeyW)),
+    ] {
+        events.write(RawGamepadAxisChangedEvent::new(pad.0, axis, value).into());
+    }
+    for (button, value) in [
+        (GamepadButton::RightTrigger, gear(up)),
+        (GamepadButton::LeftTrigger, gear(down)),
+        (
+            GamepadButton::South,
+            value(KeyCode::Space).max(value(KeyCode::Enter)),
+        ),
+        (GamepadButton::East, value(KeyCode::Escape)),
+    ] {
+        events.write(RawGamepadButtonChangedEvent::new(pad.0, button, value).into());
+    }
+    keys.reset_all();
 }
 
 fn play(

@@ -1,5 +1,6 @@
 //! Virtual Paper Boy: deliver newspapers by pedalling a smart trainer.
 
+pub mod controls;
 pub mod game;
 pub mod menu;
 pub mod sensors;
@@ -39,7 +40,12 @@ pub fn app() -> App {
             }),
     )
     .init_state::<Screen>()
-    .add_plugins((sensors::plugin, game::plugin, menu::plugin));
+    .add_plugins((
+        controls::plugin,
+        sensors::plugin,
+        game::plugin,
+        menu::plugin,
+    ));
     app
 }
 

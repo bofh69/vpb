@@ -9,7 +9,7 @@ license = "GPL-3.0-or-later"
 publish = false
 
 [dependencies]
-bevy = { version = "0.20.1", default-features = false, features = ["3d", "ui", "audio"] }
+bevy = { version = "0.20.1", default-features = false, features = ["3d", "ui", "audio", "bevy_gilrs"] }
 btleplug = "0.13.7"
 dirs = "7.0.0"
 ftms = "0.2.0"

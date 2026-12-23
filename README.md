@@ -43,7 +43,7 @@ The trainer runs in target power (ERG) mode. The game works out what the road
 would demand at your cadence, gear and hill and sets that, between 25 and 600 W.
 **Trainer resistance** in the menu scales it.
 
-Without a trainer or sensor, you can play with the keyboard.
+Without a trainer or sensor, you can play with the keyboard or a controller.
 
 ## Hills from Zwift workouts
 
@@ -72,14 +72,18 @@ the goal at night is celebrated with fireworks.
 
 ## Playing
 
-| Key | |
-|---|---|
-| Left / Right (or A / D) | Steer |
-| Up / Down | Shift up / down |
-| Space | Throw a paper to the left |
-| Shift | Brake |
-| Esc or P | Pause |
-| W / S | Pedal faster / slower, only without a trainer or sensor |
+| Key | Controller | |
+|---|---|---|
+| Left / Right (or A / D) | Left stick or D-pad | Steer |
+| Up / Down | RB / LB | Shift up / down |
+| Space | A or RT | Throw a paper to the left |
+| Shift | LT or B | Brake |
+| Esc or P | Start | Pause |
+| W / S | Right stick | Pedal faster / slower, only without a trainer or sensor |
+
+In the menus, a controller uses the stick or D-pad, A to choose and B to go back.
+The names are those of an Xbox controller; on others it is the buttons in the
+same places. It can be connected at any time.
 
 - Customers have a red mat and a mailbox with a red flag. They turn blue when
   the paper has arrived. The mailbox gives 250 points and the mat 100.
@@ -101,13 +105,15 @@ the goal at night is celebrated with fireworks.
 cargo test
 cargo run --example scan                 # Lists the trainers and sensors it finds
 cargo run --example fake_trainer         # A pretend WiFi trainer with a rider
-cargo run --example autoplay -- /tmp "Fake trainer" examples/hills.zwo   # Plays a day, saves screenshots; add "night" for a night
+cargo run --example autoplay -- /tmp "Fake trainer" examples/hills.zwo   # Plays a day, saves screenshots; add "night" for a night,
+                                         # "controller" to use a pretend one
 ```
 
 - `src/sensors/`: Bluetooth (btleplug), WiFi (`dircon.rs`) and decoding. Runs on
   its own thread.
 - `src/game/`: the street's rules, workouts and hills, speed and load, graphics
   and HUD.
+- `src/controls.rs`: the keyboard and controllers.
 - `src/menu.rs`: the menus.
 
 ## Licence

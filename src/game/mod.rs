@@ -16,6 +16,7 @@ use rand::RngExt;
 
 use crate::{
     Screen,
+    controls::Controls,
     sensors::{Sensors, Slot},
     settings::Settings,
 };
@@ -384,7 +385,7 @@ fn sound(commands: &mut Commands, source: &Handle<AudioSource>) {
 fn ride(
     mut commands: Commands,
     time: Res<Time>,
-    keys: Res<ButtonInput<KeyCode>>,
+    controls: Res<Controls>,
     mut sensors: ResMut<Sensors>,
     round: Res<Round>,
     art: Res<Art>,
@@ -394,11 +395,10 @@ fn ride(
 ) {
     let seconds = time.delta_secs();
     let (mut rider, mut transform) = rider.into_inner();
-    let pressed = |options: [KeyCode; 2]| keys.any_pressed(options);
 
-    let gear = if keys.just_pressed(KeyCode::ArrowUp) {
+    let gear = if controls.shift_up {
         (rider.gear + 1).min(physics::GEARS.len() - 1)
-    } else if keys.just_pressed(KeyCode::ArrowDown) {
+    } else if controls.shift_down {
         rider.gear.saturating_sub(1)
     } else {
         rider.gear
@@ -411,10 +411,8 @@ fn ride(
     let (cadence, power) = if sensors.has_rider() {
         (sensors.cadence(), sensors.power())
     } else {
-        let change =
-            f32::from(keys.pressed(KeyCode::KeyW)) - f32::from(keys.pressed(KeyCode::KeyS));
         rider.keyboard_cadence =
-            (rider.keyboard_cadence + change * 30.0 * seconds).clamp(0.0, 120.0);
+            (rider.keyboard_cadence + controls.cadence * 30.0 * seconds).clamp(0.0, 120.0);
         (Some(rider.keyboard_cadence), None)
     };
 
@@ -442,9 +440,8 @@ fn ride(
         round.effort(),
         round.target(terrain.effort(transform.translation.z)),
     )));
-    let braking = pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
     let wanted = physics::wanted_speed(cadence, power, rider.gear, grade);
-    rider.speed = physics::step_speed(rider.speed, wanted, grade, braking, seconds);
+    rider.speed = physics::step_speed(rider.speed, wanted, grade, controls.brake, seconds);
     // Without a cadence sensor, let the legs turn at a pace that fits the speed.
     rider.cadence = cadence.unwrap_or_else(|| {
         if power.is_some_and(|power| power > 0.0) {
@@ -454,10 +451,8 @@ fn ride(
         }
     });
 
-    let steer = f32::from(pressed([KeyCode::ArrowRight, KeyCode::KeyD]))
-        - f32::from(pressed([KeyCode::ArrowLeft, KeyCode::KeyA]));
     // A bike that stands still cannot turn.
-    let steer = steer * (rider.speed / 2.5).min(1.0);
+    let steer = controls.steer * (rider.speed / 2.5).min(1.0);
     rider.lean += (steer - rider.lean) * (1.0 - (-seconds * 10.0).exp());
     let x = transform.translation.x + rider.lean * STEER_SPEED * seconds;
     transform.translation.x = x.clamp(street::LEFTMOST, street::RIGHTMOST);
@@ -573,13 +568,13 @@ fn collide(
 
 fn throw_paper(
     mut commands: Commands,
-    keys: Res<ButtonInput<KeyCode>>,
+    controls: Res<Controls>,
     art: Res<Art>,
     mut day: ResMut<Day>,
     rider: Single<(&Rider, &Transform)>,
 ) {
     let (rider, at) = *rider;
-    if !keys.just_pressed(KeyCode::Space) || rider.crashed > 0.0 {
+    if !controls.throw || rider.crashed > 0.0 {
         return;
     }
     if day.papers == 0 {
@@ -721,8 +716,8 @@ fn settle(subscribers: &[bool], delivered: &[bool], angry: &[bool]) -> DayResult
     result
 }
 
-fn pause(keys: Res<ButtonInput<KeyCode>>, mut next: ResMut<NextState<Screen>>) {
-    if keys.any_just_pressed([KeyCode::Escape, KeyCode::KeyP]) {
+fn pause(controls: Res<Controls>, mut next: ResMut<NextState<Screen>>) {
+    if controls.pause {
         next.set(Screen::Paused);
     }
 }
