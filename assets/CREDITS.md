@@ -8,6 +8,6 @@ All bundled assets are [CC0 1.0](https://creativecommons.org/publicdomain/zero/1
 | `kenney/`, `sounds/placement-a.ogg`, `sounds/removal-a.ogg`, `sounds/toggle.ogg` | [Starter Kit City Builder](https://github.com/KenneyNL/Starter-Kit-City-Builder) | Kenney, www.kenney.nl |
 | `sounds/impact.ogg` | [Starter Kit Racing](https://github.com/KenneyNL/Starter-Kit-Racing) | Kenney, www.kenney.nl |
 
-`sounds/bark.ogg` was made for this game with a small synthesizer script.
+`sounds/bark.ogg` and `sounds/firework.ogg` were made for this game with small synthesizer scripts.
 
 The bicycle, rider, dogs, newspapers and mailboxes are built from simple shapes in the code.

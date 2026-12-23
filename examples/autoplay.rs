@@ -219,7 +219,11 @@ fn play(
         }
         12 => {
             if *screen.get() == Screen::Summary {
-                info!("result: {:?}, score {}", round.result, round.score);
+                game_time.set_relative_speed(1.0);
+                info!(
+                    "result: {:?}, score {}, {} papers left",
+                    round.result, round.score, day.papers
+                );
                 info!("{:.0} frames per second", script.frames as f32 / since);
                 advance(&mut script);
                 return;
@@ -286,7 +290,12 @@ fn play(
             shot(&mut script, "summary");
             advance(&mut script);
         }
-        14 if since > 2.0 => {
+        // Time for fireworks, at night.
+        14 if since > 3.0 => {
+            shot(&mut script, "later");
+            advance(&mut script);
+        }
+        15 if since > 2.0 => {
             exit.write(AppExit::Success);
         }
         _ => {}
@@ -326,7 +335,16 @@ fn ride(
     things: &Query<(&Solid, &Transform), Without<Rider>>,
 ) {
     let at = at.translation;
-    // The free place closest to where throwing is easy.
+    // Short of papers, it goes for the next bundle.
+    let bundle = things
+        .iter()
+        .filter(|(solid, _)| solid.0 == street::Kind::Bundle && day.papers < 12)
+        .map(|(_, thing)| thing.translation)
+        .filter(|thing| (-25.0..0.0).contains(&(thing.z - at.z)))
+        .max_by(|a, b| a.z.total_cmp(&b.z));
+    // Otherwise throwing is easy from here.
+    let best = bundle.map_or(-2.3, |bundle| bundle.x);
+    // The free place closest to that.
     let goal = (0..=23)
         .map(|i| street::LEFTMOST + i as f32 * 0.5)
         .filter(|x| {
@@ -338,7 +356,7 @@ fn ride(
                     || (thing.x - x).abs() > size.x + 0.5
             })
         })
-        .min_by(|a, b| (a + 2.3).abs().total_cmp(&(b + 2.3).abs()));
+        .min_by(|a, b| (a - best).abs().total_cmp(&(b - best).abs()));
     if let Some(goal) = goal {
         if goal < at.x - 0.25 {
             keys.press(KeyCode::ArrowLeft);

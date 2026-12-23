@@ -2,6 +2,7 @@
 
 mod bike;
 pub mod dog;
+mod fireworks;
 mod hud;
 mod night;
 pub mod physics;
@@ -234,6 +235,7 @@ pub fn plugin(app: &mut App) {
         .init_resource::<Day>()
         .init_resource::<Terrain>()
         .init_resource::<scenery::Plan>()
+        .init_resource::<fireworks::Show>()
         .init_resource::<dog::Dogs>()
         .insert_resource(ClearColor(scenery::GRASS))
         .init_resource::<GlobalAmbientLight>()
@@ -243,6 +245,7 @@ pub fn plugin(app: &mut App) {
             (
                 scenery::load,
                 night::load,
+                fireworks::load,
                 dog::load,
                 set_the_scene,
                 start_day,
@@ -275,7 +278,16 @@ pub fn plugin(app: &mut App) {
             ),
         )
         .add_systems(OnEnter(Screen::Paused), light_load)
-        .add_systems(OnEnter(Screen::Summary), light_load)
+        .add_systems(OnEnter(Screen::Summary), (light_load, fireworks::begin))
+        .add_systems(
+            Update,
+            (
+                fireworks::launch.run_if(in_state(Screen::Summary)),
+                fireworks::fly,
+            )
+                .chain()
+                .after(follow),
+        )
         .add_systems(OnEnter(Screen::Menu), release_trainer)
         .add_systems(OnEnter(Screen::Devices), release_trainer);
 }
