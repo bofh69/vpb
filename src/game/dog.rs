@@ -36,6 +36,7 @@ const SIZE: f32 = 1.7;
 #[derive(Resource, Default)]
 pub struct Dogs {
     lots: VecDeque<usize>,
+    all: Vec<usize>,
     /// The rider's power for the last while, to compare with.
     usual: f32,
 }
@@ -43,9 +44,14 @@ pub struct Dogs {
 impl Dogs {
     pub fn new(lots: Vec<usize>) -> Self {
         Self {
+            all: lots.clone(),
             lots: lots.into(),
             usual: 0.0,
         }
+    }
+
+    pub fn live_at(&self, lot: usize) -> bool {
+        self.all.contains(&lot)
     }
 }
 

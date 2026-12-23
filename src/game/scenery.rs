@@ -7,7 +7,7 @@ use bevy::prelude::*;
 use rand::RngExt;
 
 use super::{
-    Rider, Round, Solid,
+    Rider, Round, Solid, cat, dog,
     night::Lamps,
     street::{self, Kind, Thing},
     terrain::{TILE, Terrain},
@@ -145,6 +145,8 @@ pub fn build(
     mut commands: Commands,
     art: Res<Art>,
     lamps: Res<Lamps>,
+    cats: Res<cat::CatArt>,
+    dogs: Res<dog::Dogs>,
     round: Res<Round>,
     terrain: Res<Terrain>,
     mut plan: ResMut<Plan>,
@@ -178,6 +180,11 @@ pub fn build(
             builder.greenery(z);
         } else if let Some(lot) = street::lot_at(z, houses) {
             builder.lot(lot, round.subscribers[lot], round.houses[lot]);
+            // They do not get along.
+            if !dogs.live_at(lot) {
+                let front = &street::FRONTS[round.houses[lot]];
+                cat::maybe_spawn(builder.commands, &cats, &terrain, lot, front);
+            }
         }
     }
     while plan.things.front().is_some_and(|thing| thing.z > horizon) {

@@ -62,6 +62,12 @@ pub struct Front {
     pub windows: &'static [Window],
 }
 
+impl Front {
+    pub fn half_width(&self) -> f32 {
+        self.half_width
+    }
+}
+
 const fn small(along: f32) -> Window {
     Window { along, wide: false }
 }

@@ -101,6 +101,8 @@ same places. It can be connected at any time.
   Ride faster than the speed shown for about seven seconds, by pedalling faster
   or shifting up, and it gets tired: 200 points. Keep your usual pace, and it
   catches you, which counts as a crash.
+- Some houses have a cat, which strolls around the house and minds its own
+  business.
 - Without a workout, crashing costs a life. There are seven days, each with more in the way.
 
 ## Development

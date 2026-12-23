@@ -24,7 +24,7 @@ use bevy::{
 use vpb::{
     Screen, controls,
     game::{
-        Day, Rider, Round, Solid, physics, street, terrain::Terrain, workout::Workout,
+        Day, Rider, Round, Solid, cat::Cat, physics, street, terrain::Terrain, workout::Workout,
         zeppelin::Zeppelin,
     },
     sensors::{ConnectionState, Sensors, Slot},
@@ -49,6 +49,8 @@ struct Script {
     smashed: f32,
     smash_shots: usize,
     sky_shots: usize,
+    cat_shots: usize,
+    last_cat: f32,
     chased: f32,
     frames: u32,
 }
@@ -84,6 +86,8 @@ fn main() -> AppExit {
         smashed: 0.0,
         smash_shots: 0,
         sky_shots: 0,
+        cat_shots: 0,
+        last_cat: 0.0,
         chased: 0.0,
         frames: 0,
     })
@@ -167,6 +171,7 @@ fn play(
     terrain: Res<Terrain>,
     rider: Single<(&Rider, &Transform)>,
     zeppelins: Query<&Zeppelin>,
+    cats: Query<&Transform, With<Cat>>,
     things: Query<(&Solid, &Transform), Without<Rider>>,
     mut next: ResMut<NextState<Screen>>,
     mut exit: MessageWriter<AppExit>,
@@ -332,6 +337,20 @@ fn play(
             {
                 shot(&mut script, "window");
                 script.smash_shots += 1;
+                script.extra += 1;
+            }
+            // One picture for each cat in front of its house, when it is near.
+            let cat = cats
+                .iter()
+                .map(|cat| cat.translation)
+                .find(|cat| cat.x > -12.0 && (cat.z - rider.1.translation.z + 6.0).abs() < 2.0);
+            if let Some(cat) = cat
+                && script.cat_shots < 4
+                && (cat.z - script.last_cat).abs() > 14.0
+            {
+                shot(&mut script, "cat");
+                script.last_cat = cat.z;
+                script.cat_shots += 1;
                 script.extra += 1;
             }
             if script.sky_shots < 2

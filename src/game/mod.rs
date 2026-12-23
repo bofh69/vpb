@@ -1,6 +1,7 @@
 //! The paper round itself.
 
 mod bike;
+pub mod cat;
 pub mod dog;
 mod fireworks;
 mod hud;
@@ -265,6 +266,7 @@ pub fn plugin(app: &mut App) {
                 zeppelin::load,
                 zeppelin::begin,
                 dog::load,
+                cat::load,
                 set_the_scene,
                 start_day,
             )
@@ -288,7 +290,8 @@ pub fn plugin(app: &mut App) {
                 )
                     .chain()
                     .run_if(in_state(Screen::Riding)),
-                (bike::animate, dog::animate, window::animate).run_if(in_state(Screen::Riding)),
+                (bike::animate, dog::animate, cat::stroll, window::animate)
+                    .run_if(in_state(Screen::Riding)),
                 follow.after(collide),
                 (scenery::build, night::change, night::switch)
                     .chain()
