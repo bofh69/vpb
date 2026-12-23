@@ -6,6 +6,8 @@ bike goes and the harder the trainer gets. Zwift workouts can become hills.
 
 ![Riding](docs/ride.png)
 
+![Riding at night, with a dog behind](docs/night.png)
+
 ## Running it
 
 You need [Rust](https://rustup.rs/). On Linux, also install the libraries Bevy
@@ -60,7 +62,12 @@ downhills, and an easy endurance pace is flat. There is a workout to try in
 - A crash costs points instead of a life, so that you can always finish.
 - The hills look steeper than the percentages say, to be easy to see.
 
-Your workout, FTP and trainer resistance are remembered between games.
+Your workout, FTP, trainer resistance and light are remembered between games.
+
+## Day and night
+
+**Light** in the menu switches between day and night. At night the street lamps
+and headlights are lit, and customers have a light by the door.
 
 ## Playing
 
@@ -93,7 +100,7 @@ Your workout, FTP and trainer resistance are remembered between games.
 cargo test
 cargo run --example scan                 # Lists the trainers and sensors it finds
 cargo run --example fake_trainer         # A pretend WiFi trainer with a rider
-cargo run --example autoplay -- /tmp "Fake trainer" examples/hills.zwo   # Plays a day, saves screenshots
+cargo run --example autoplay -- /tmp "Fake trainer" examples/hills.zwo   # Plays a day, saves screenshots; add "night" for a night
 ```
 
 - `src/sensors/`: Bluetooth (btleplug), WiFi (`dircon.rs`) and decoding. Runs on

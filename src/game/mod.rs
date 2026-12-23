@@ -3,6 +3,7 @@
 mod bike;
 pub mod dog;
 mod hud;
+mod night;
 pub mod physics;
 mod scenery;
 pub mod street;
@@ -235,15 +236,18 @@ pub fn plugin(app: &mut App) {
         .init_resource::<scenery::Plan>()
         .init_resource::<dog::Dogs>()
         .insert_resource(ClearColor(scenery::GRASS))
-        .insert_resource(GlobalAmbientLight {
-            brightness: 550.0,
-            color: Color::srgb(0.85, 0.92, 1.0),
-            ..default()
-        })
+        .init_resource::<GlobalAmbientLight>()
         .add_plugins(hud::plugin)
         .add_systems(
             Startup,
-            (scenery::load, dog::load, set_the_scene, start_day).chain(),
+            (
+                scenery::load,
+                night::load,
+                dog::load,
+                set_the_scene,
+                start_day,
+            )
+                .chain(),
         )
         .add_systems(OnEnter(Screen::NewDay), start_day)
         .add_systems(
@@ -265,7 +269,9 @@ pub fn plugin(app: &mut App) {
                     .run_if(in_state(Screen::Riding)),
                 (bike::animate, dog::animate).run_if(in_state(Screen::Riding)),
                 follow.after(collide),
-                scenery::build.after(follow),
+                (scenery::build, night::change, night::switch)
+                    .chain()
+                    .after(follow),
             ),
         )
         .add_systems(OnEnter(Screen::Paused), light_load)
@@ -282,6 +288,7 @@ fn set_the_scene(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    lamps: Res<night::Lamps>,
 ) {
     commands.spawn((
         Camera3d::default(),
@@ -294,8 +301,8 @@ fn set_the_scene(
         Transform::from_translation(camera_offset()).looking_at(Vec3::ZERO, Vec3::Y),
     ));
     commands.spawn((
+        night::Sun,
         DirectionalLight {
-            illuminance: 9_000.0,
             shadow_maps_enabled: true,
             ..default()
         },
@@ -307,7 +314,8 @@ fn set_the_scene(
         .build(),
         Transform::from_xyz(6.0, 12.0, 2.0).looking_at(Vec3::ZERO, Vec3::Y),
     ));
-    bike::spawn(&mut commands, &mut meshes, &mut materials);
+    let bike = bike::spawn(&mut commands, &mut meshes, &mut materials);
+    lamps.bike(commands.entity(bike));
 }
 
 /// Gets everything ready for the current day.
@@ -459,6 +467,7 @@ fn traffic(
     mut commands: Commands,
     time: Res<Time>,
     art: Res<Art>,
+    lamps: Res<night::Lamps>,
     round: Res<Round>,
     terrain: Res<Terrain>,
     mut day: ResMut<Day>,
@@ -482,13 +491,14 @@ fn traffic(
     let hurry = round.day as f32;
     day.next_car = random.random_range(5.0..10.0) - hurry * 0.5;
     let model = &art.cars[random.random_range(0..art.cars.len())];
-    commands.spawn((
+    let car = commands.spawn((
         OfTheDay,
         Solid(Kind::Car),
         Traffic(6.0 + hurry * 0.6),
         WorldAssetRoot(model.clone()),
         scenery::car(&terrain, street::ONCOMING_X, here - 70.0),
     ));
+    lamps.car(car);
 }
 
 fn crash(

@@ -1,7 +1,7 @@
 //! Plays the game by pressing its keys and saves screenshots, to check that the
 //! whole program works:
 //!
-//!     cargo run --example autoplay -- <folder> [device name] [workout file]
+//!     cargo run --example autoplay -- <folder> [device name] [workout file] [night]
 //!
 //! With a device name, it first waits for that trainer and uses it.
 //! With a workout it also rides away from dogs, without one it ignores them.
@@ -27,6 +27,7 @@ struct Script {
     folder: PathBuf,
     device: Option<String>,
     hilly: bool,
+    night: bool,
     step: usize,
     since: f32,
     shots: usize,
@@ -41,7 +42,10 @@ struct Script {
 }
 
 fn main() -> AppExit {
-    let mut arguments = std::env::args().skip(1);
+    let night = std::env::args().any(|argument| argument == "night");
+    let mut arguments = std::env::args()
+        .skip(1)
+        .filter(|argument| argument != "night");
     let folder = PathBuf::from(arguments.next().expect("a folder for the screenshots"));
     let device = arguments.next();
     let workout = arguments
@@ -55,6 +59,7 @@ fn main() -> AppExit {
         folder,
         device,
         hilly,
+        night,
         step: 0,
         since: 0.0,
         shots: 0,
@@ -84,7 +89,7 @@ fn play(
     mut keys: ResMut<ButtonInput<KeyCode>>,
     screen: Res<State<Screen>>,
     sensors: Res<Sensors>,
-    round: Res<Round>,
+    mut round: ResMut<Round>,
     day: Res<Day>,
     terrain: Res<Terrain>,
     rider: Single<(&Rider, &Transform)>,
@@ -137,6 +142,8 @@ fn play(
             advance(&mut script);
         }
         1 if since > 0.5 => {
+            // Not through the menu, which would save it.
+            round.settings.night = script.night;
             keys.press(KeyCode::ArrowDown);
             advance(&mut script);
         }

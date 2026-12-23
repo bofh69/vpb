@@ -8,6 +8,7 @@ use rand::RngExt;
 
 use super::{
     Rider, Round, Solid,
+    night::Lamps,
     street::{self, Kind, Thing},
     terrain::{TILE, Terrain},
 };
@@ -143,6 +144,7 @@ pub fn car(terrain: &Terrain, x: f32, z: f32) -> Transform {
 pub fn build(
     mut commands: Commands,
     art: Res<Art>,
+    lamps: Res<Lamps>,
     round: Res<Round>,
     terrain: Res<Terrain>,
     mut plan: ResMut<Plan>,
@@ -158,6 +160,7 @@ pub fn build(
     let mut builder = Builder {
         commands: &mut commands,
         art: &art,
+        lamps: &lamps,
         terrain: &terrain,
     };
     let horizon = here - AHEAD;
@@ -187,6 +190,7 @@ pub fn build(
 struct Builder<'a, 'w, 's> {
     commands: &'a mut Commands<'w, 's>,
     art: &'a Art,
+    lamps: &'a Lamps,
     terrain: &'a Terrain,
 }
 
@@ -273,7 +277,8 @@ impl Builder<'_, '_, '_> {
             );
         }
         let lamp = self.terrain.standing(5.4, z, 0.0);
-        self.model(&art.lamp, lamp.with_scale(Vec3::splat(5.0)));
+        let lamps = self.lamps;
+        lamps.street(self.model(&art.lamp, lamp.with_scale(Vec3::splat(5.0))));
     }
 
     fn lot(&mut self, lot: usize, subscribes: bool) {
@@ -309,6 +314,8 @@ impl Builder<'_, '_, '_> {
         if !subscribes {
             return;
         }
+        let light = self.terrain.standing(street::HOUSE_FRONT + 1.8, z, 3.0);
+        self.commands.spawn((OfTheDay, self.lamps.porch(), light));
         let porch = (
             (street::HOUSE_FRONT + street::PORCH_EDGE) / 2.0,
             street::PORCH_EDGE - street::HOUSE_FRONT,

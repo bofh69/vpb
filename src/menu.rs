@@ -31,6 +31,7 @@ enum Action {
     Effort,
     Ftp,
     Dogs,
+    Light,
     MainMenu,
     Quit,
     Select(Slot),
@@ -54,6 +55,10 @@ impl Action {
                 } else {
                     "off"
                 }
+            )),
+            Self::Light => Some(format!(
+                "Light: < {} >",
+                if round.settings.night { "night" } else { "day" }
             )),
             _ => None,
         }
@@ -286,6 +291,7 @@ fn main_menu(mut commands: Commands, round: Res<Round>, sensors: Res<Sensors>) {
             .map_or("flat", |workout| workout.name.as_str());
         menu.item(format!("Hills: {}", shorten(hills, 30)), Action::Workout);
         menu.setting(&round, Action::Effort);
+        menu.setting(&round, Action::Light);
         menu.item("Quit", Action::Quit);
         if !sensors.has_rider() {
             menu.text("No trainer or sensor: W and S set your cadence", 18.0, RED);
@@ -569,6 +575,7 @@ fn workout_screen(
 fn navigate(
     keys: Res<ButtonInput<KeyCode>>,
     screen: Res<State<Screen>>,
+    round: Res<Round>,
     items: Query<&Item>,
     mut cursor: ResMut<Cursor>,
     mut activate: MessageWriter<Activate>,
@@ -594,7 +601,7 @@ fn navigate(
     ] {
         if keys.just_pressed(key)
             && let Some(item) = items.iter().find(|item| item.index == cursor.0)
-            && matches!(item.action, Action::Effort | Action::Ftp | Action::Dogs)
+            && item.action.setting(&round).is_some()
         {
             activate.write(Activate(item.action.clone(), how));
         }
@@ -672,13 +679,14 @@ fn act(
                 round.settings.save();
                 dialog.redraw = true;
             }
-            Action::Effort | Action::Ftp | Action::Dogs => {
+            Action::Effort | Action::Ftp | Action::Dogs | Action::Light => {
                 let settings = &mut round.settings;
                 match action {
                     Action::Effort => {
                         settings.effort = step(settings.effort, *how, 25, settings::EFFORT);
                     }
                     Action::Ftp => settings.ftp = step(settings.ftp, *how, 5, settings::FTP),
+                    Action::Light => settings.night = !settings.night,
                     _ => settings.workout_dogs = !settings.workout_dogs,
                 }
                 settings.save();

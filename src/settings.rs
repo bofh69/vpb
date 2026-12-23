@@ -13,6 +13,7 @@ pub struct Settings {
     pub workout: Option<PathBuf>,
     /// Whether dogs give chase during a workout too.
     pub workout_dogs: bool,
+    pub night: bool,
 }
 
 impl Default for Settings {
@@ -22,6 +23,7 @@ impl Default for Settings {
             effort: 100,
             workout: None,
             workout_dogs: true,
+            night: false,
         }
     }
 }
@@ -66,6 +68,7 @@ impl Settings {
                         .unwrap_or(100);
                 }
                 "workout_dogs" => settings.workout_dogs = value.trim() != "off",
+                "light" => settings.night = value.trim() == "night",
                 "workout" => settings.workout = Some(value.into()),
                 _ => {}
             }
@@ -75,10 +78,11 @@ impl Settings {
 
     fn to_text(&self) -> String {
         let mut text = format!(
-            "ftp={}\neffort={}\nworkout_dogs={}\n",
+            "ftp={}\neffort={}\nworkout_dogs={}\nlight={}\n",
             self.ftp,
             self.effort,
-            if self.workout_dogs { "on" } else { "off" }
+            if self.workout_dogs { "on" } else { "off" },
+            if self.night { "night" } else { "day" }
         );
         if let Some(workout) = &self.workout {
             text += &format!("workout={}\n", workout.display());
@@ -98,6 +102,7 @@ mod tests {
             effort: 75,
             workout: Some("/some folder/a=b.zwo".into()),
             workout_dogs: false,
+            night: true,
         };
         assert_eq!(Settings::parse(&settings.to_text()), settings);
     }
