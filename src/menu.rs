@@ -1,14 +1,22 @@
-//! The menus: main menu, devices, pause and the day's summary.
+//! The menus: main menu, devices, workout, pause and the day's summary.
+
+use std::{
+    path::PathBuf,
+    sync::{Mutex, mpsc},
+};
 
 use bevy::{
+    ecs::system::NonSendMarker,
     picking::events::{PointerClick, PointerMove},
     prelude::*,
+    tasks::AsyncComputeTaskPool,
 };
 
 use crate::{
     Screen,
-    game::{DAYS, Round},
+    game::{DAYS, Round, terrain, workout::Workout},
     sensors::{ConnectionState, Device, DeviceId, Sensors, Slot},
+    settings,
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -17,7 +25,11 @@ enum Action {
     NextDay,
     Resume,
     Devices,
+    Workout,
+    ChooseFile,
+    NoWorkout,
     Effort,
+    Ftp,
     MainMenu,
     Quit,
     Select(Slot),
@@ -25,8 +37,38 @@ enum Action {
     Release,
 }
 
+impl Action {
+    /// The text of a choice that shows a setting.
+    fn setting(&self, round: &Round) -> Option<String> {
+        match self {
+            Self::Effort => Some(format!(
+                "Trainer resistance: < {} % >",
+                round.settings.effort
+            )),
+            Self::Ftp => Some(format!("Your FTP: < {} W >", round.settings.ftp)),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum How {
+    /// Enter or a click.
+    Choose,
+    Less,
+    More,
+}
+
 #[derive(Message)]
-struct Activate(Action);
+struct Activate(Action, How);
+
+/// The dialog for choosing a workout file.
+#[derive(Resource, Default)]
+struct FileDialog {
+    answer: Option<Mutex<mpsc::Receiver<Option<PathBuf>>>>,
+    problem: Option<String>,
+    redraw: bool,
+}
 
 /// A choice in a menu. They are numbered from the top.
 #[derive(Component, Clone)]
@@ -59,18 +101,23 @@ const RED: Color = Color::srgb(1.0, 0.5, 0.45);
 pub fn plugin(app: &mut App) {
     app.init_resource::<Cursor>()
         .insert_resource(Selected(Slot::Trainer))
+        .init_resource::<FileDialog>()
         .add_message::<Activate>()
         .add_systems(OnEnter(Screen::Menu), (reset_cursor, main_menu).chain())
         .add_systems(OnEnter(Screen::Paused), (reset_cursor, pause_menu).chain())
         .add_systems(OnEnter(Screen::Summary), (reset_cursor, summary).chain())
         .add_systems(OnEnter(Screen::Devices), (reset_cursor, start_scan))
         .add_systems(OnExit(Screen::Devices), stop_scan)
+        .add_systems(OnEnter(Screen::Workout), reset_cursor)
         .add_systems(
             Update,
             (
                 navigate,
                 act,
                 devices.run_if(in_state(Screen::Devices)),
+                (take_file, workout_screen)
+                    .chain()
+                    .run_if(in_state(Screen::Workout)),
                 live_values.run_if(in_state(Screen::Devices)),
                 highlight,
             )
@@ -113,8 +160,48 @@ impl Builder<'_, '_> {
         ));
     }
 
+    /// Draws a workout as bars, coloured by which way the road goes.
+    fn chart(&mut self, workout: &Workout) {
+        const BARS: usize = 100;
+        self.panel
+            .spawn(Node {
+                width: percent(100),
+                height: px(110),
+                align_items: AlignItems::FlexEnd,
+                column_gap: px(1),
+                margin: UiRect::vertical(px(6)),
+                ..default()
+            })
+            .with_children(|chart| {
+                for i in 0..BARS {
+                    let seconds = workout.seconds() * (i as f32 + 0.5) / BARS as f32;
+                    let effort = workout.effort_at(seconds);
+                    let grade = effort.map_or(0.0, terrain::grade_for);
+                    let color = if grade > 0.01 {
+                        Color::srgb(0.95, 0.45, 0.2)
+                    } else if grade < -0.005 {
+                        Color::srgb(0.3, 0.6, 0.95)
+                    } else {
+                        Color::srgb(0.4, 0.75, 0.45)
+                    };
+                    chart.spawn((
+                        Node {
+                            flex_grow: 1.0,
+                            height: percent((effort.unwrap_or(0.5) * 65.0).min(100.0)),
+                            ..default()
+                        },
+                        BackgroundColor(color),
+                    ));
+                }
+            });
+    }
+
     fn item(&mut self, text: impl Into<String>, action: Action) {
         self.item_with(text, action, None);
+    }
+
+    fn setting(&mut self, round: &Round, action: Action) {
+        self.item(action.setting(round).unwrap_or_default(), action);
     }
 
     fn item_with(&mut self, text: impl Into<String>, action: Action, live: Option<Slot>) {
@@ -178,17 +265,18 @@ fn build(commands: &mut Commands, screen: Screen, width: f32, fill: impl FnOnce(
         });
 }
 
-fn effort_text(round: &Round) -> String {
-    format!("Trainer resistance: {} %", round.effort)
-}
-
 fn main_menu(mut commands: Commands, round: Res<Round>, sensors: Res<Sensors>) {
     build(&mut commands, Screen::Menu, 620.0, |menu| {
         menu.text("VIRTUAL PAPER BOY", 46.0, Color::srgb(1.0, 0.85, 0.3));
         menu.text("Deliver to the houses with a red mat", 20.0, DIM);
         menu.item("Start the paper round", Action::NewGame);
         menu.item("Trainer and sensors", Action::Devices);
-        menu.item(effort_text(&round), Action::Effort);
+        let hills = round
+            .workout
+            .as_ref()
+            .map_or("flat", |workout| workout.name.as_str());
+        menu.item(format!("Hills: {}", shorten(hills, 30)), Action::Workout);
+        menu.setting(&round, Action::Effort);
         menu.item("Quit", Action::Quit);
         if !sensors.has_rider() {
             menu.text("No trainer or sensor: W and S set your cadence", 18.0, RED);
@@ -358,6 +446,114 @@ fn live_values(sensors: Res<Sensors>, mut texts: Query<(&Live, &mut Text)>) {
     }
 }
 
+/// Opens the system's file dialog. Some systems need that done on the main
+/// thread, which the marker ensures.
+fn open_dialog(dialog: &mut FileDialog, start: Option<PathBuf>, _: &NonSendMarker) {
+    if dialog.answer.is_some() {
+        return;
+    }
+    let mut window = rfd::AsyncFileDialog::new()
+        .set_title("Choose a Zwift workout")
+        .add_filter("Zwift workouts", &["zwo", "ZWO"]);
+    // Where Zwift keeps them, unless one was chosen elsewhere.
+    let zwift = || Some(dirs::document_dir()?.join("Zwift").join("Workouts"));
+    let folder = start.and_then(|file| Some(file.parent()?.to_owned()));
+    if let Some(folder) = folder.or_else(zwift).filter(|folder| folder.is_dir()) {
+        window = window.set_directory(folder);
+    }
+    let file = window.pick_file();
+    let (sender, answer) = mpsc::channel();
+    AsyncComputeTaskPool::get()
+        .spawn(async move {
+            let path = file.await.map(|file| file.path().to_owned());
+            let _ = sender.send(path);
+        })
+        .detach();
+    dialog.answer = Some(Mutex::new(answer));
+}
+
+/// Loads the file once it has been chosen in the dialog.
+fn take_file(mut dialog: ResMut<FileDialog>, mut round: ResMut<Round>) {
+    let Some(answer) = &mut dialog.answer else {
+        return;
+    };
+    let path = match answer.get_mut().map(|answer| answer.try_recv()) {
+        Ok(Err(mpsc::TryRecvError::Empty)) => return,
+        Ok(Ok(path)) => path,
+        _ => None,
+    };
+    dialog.answer = None;
+    dialog.redraw = true;
+    dialog.problem = None;
+    // Without a path, the dialog was cancelled.
+    if let Some(path) = path {
+        match Workout::open(&path) {
+            Ok(workout) => {
+                round.workout = Some(workout);
+                round.settings.workout = Some(path);
+                round.settings.save();
+            }
+            Err(problem) => dialog.problem = Some(problem),
+        }
+    }
+}
+
+fn workout_screen(
+    mut commands: Commands,
+    round: Res<Round>,
+    mut dialog: ResMut<FileDialog>,
+    old: Query<Entity, With<Menu>>,
+    mut cursor: ResMut<Cursor>,
+) {
+    if !old.is_empty() && !dialog.redraw {
+        return;
+    }
+    dialog.redraw = false;
+    for menu in &old {
+        commands.entity(menu).despawn();
+    }
+    let mut count = 0;
+    build(&mut commands, Screen::Workout, 760.0, |menu| {
+        menu.text("HILLS", 34.0, Color::srgb(1.0, 0.85, 0.3));
+        if let Some(workout) = &round.workout {
+            menu.text(shorten(&workout.name, 45), 24.0, Color::WHITE);
+            menu.text(
+                format!("{:.0} minutes, over the week", workout.seconds() / 60.0),
+                20.0,
+                DIM,
+            );
+            menu.chart(workout);
+        } else {
+            menu.text(
+                "The road is flat. Choose a Zwift workout (.zwo) to get hills:",
+                20.0,
+                DIM,
+            );
+            menu.text(
+                "uphill where it is hard, downhill where it is easy",
+                20.0,
+                DIM,
+            );
+        }
+        menu.item("Choose a workout file...", Action::ChooseFile);
+        if round.workout.is_some() {
+            menu.item("No workout, flat road", Action::NoWorkout);
+        }
+        menu.setting(&round, Action::Ftp);
+        menu.text(
+            "The power you can hold for an hour. Left/Right changes it",
+            18.0,
+            DIM,
+        );
+        if let Some(problem) = &dialog.problem {
+            menu.text(shorten(problem, 65), 18.0, RED);
+        }
+        menu.item("Back", Action::MainMenu);
+        count = menu.items;
+    });
+    cursor.0 = cursor.0.min(count - 1);
+}
+
 fn navigate(
     keys: Res<ButtonInput<KeyCode>>,
     screen: Res<State<Screen>>,
@@ -378,15 +574,26 @@ fn navigate(
     if keys.any_just_pressed([KeyCode::Enter, KeyCode::NumpadEnter])
         && let Some(item) = items.iter().find(|item| item.index == cursor.0)
     {
-        activate.write(Activate(item.action.clone()));
+        activate.write(Activate(item.action.clone(), How::Choose));
+    }
+    for (key, how) in [
+        (KeyCode::ArrowLeft, How::Less),
+        (KeyCode::ArrowRight, How::More),
+    ] {
+        if keys.just_pressed(key)
+            && let Some(item) = items.iter().find(|item| item.index == cursor.0)
+            && matches!(item.action, Action::Effort | Action::Ftp)
+        {
+            activate.write(Activate(item.action.clone(), how));
+        }
     }
     if keys.just_pressed(KeyCode::Escape) {
         match screen.get() {
-            Screen::Devices => {
-                activate.write(Activate(Action::MainMenu));
+            Screen::Devices | Screen::Workout => {
+                activate.write(Activate(Action::MainMenu, How::Choose));
             }
             Screen::Paused => {
-                activate.write(Activate(Action::Resume));
+                activate.write(Activate(Action::Resume, How::Choose));
             }
             _ => {}
         }
@@ -402,7 +609,16 @@ fn hover(event: On<PointerMove>, items: Query<&Item>, mut cursor: ResMut<Cursor>
 
 fn click(event: On<PointerClick>, items: Query<&Item>, mut activate: MessageWriter<Activate>) {
     if let Ok(item) = items.get(event.entity) {
-        activate.write(Activate(item.action.clone()));
+        activate.write(Activate(item.action.clone(), How::Choose));
+    }
+}
+
+/// The next value of a setting. Choosing it steps up and starts over at the end.
+fn step(value: u32, how: How, size: u32, range: std::ops::RangeInclusive<u32>) -> u32 {
+    match how {
+        How::Less => value.saturating_sub(size).max(*range.start()),
+        How::Choose if value >= *range.end() => *range.start(),
+        _ => (value + size).min(*range.end()),
     }
 }
 
@@ -414,10 +630,12 @@ fn act(
     mut selected: ResMut<Selected>,
     mut cursor: ResMut<Cursor>,
     mut next: ResMut<NextState<Screen>>,
+    mut dialog: ResMut<FileDialog>,
+    main_thread: NonSendMarker,
     items: Query<(&Item, &Children)>,
     mut exit: MessageWriter<AppExit>,
 ) {
-    for Activate(action) in activations.read() {
+    for Activate(action, how) in activations.read() {
         match action {
             Action::NewGame => {
                 round.restart();
@@ -429,16 +647,32 @@ fn act(
             }
             Action::Resume => next.set(Screen::Riding),
             Action::Devices => next.set(Screen::Devices),
-            Action::Effort => {
-                round.effort = match round.effort {
-                    150.. => 50,
-                    effort => effort + 25,
-                };
+            Action::Workout => {
+                dialog.problem = None;
+                next.set(Screen::Workout);
+            }
+            Action::ChooseFile => {
+                open_dialog(&mut dialog, round.settings.workout.clone(), &main_thread);
+            }
+            Action::NoWorkout => {
+                round.workout = None;
+                round.settings.workout = None;
+                round.settings.save();
+                dialog.redraw = true;
+            }
+            Action::Effort | Action::Ftp => {
+                let settings = &mut round.settings;
+                if *action == Action::Effort {
+                    settings.effort = step(settings.effort, *how, 25, settings::EFFORT);
+                } else {
+                    settings.ftp = step(settings.ftp, *how, 5, settings::FTP);
+                }
+                settings.save();
                 for (item, children) in &items {
-                    if item.action == Action::Effort {
-                        commands
-                            .entity(children[0])
-                            .insert(Text::new(effort_text(&round)));
+                    if item.action == *action
+                        && let Some(text) = action.setting(&round)
+                    {
+                        commands.entity(children[0]).insert(Text::new(text));
                     }
                 }
             }
@@ -470,5 +704,25 @@ fn highlight(
         } else {
             BUTTON
         }));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_stay_in_range() {
+        let range = || 50..=150;
+        assert_eq!(step(100, How::More, 25, range()), 125);
+        assert_eq!(step(150, How::More, 25, range()), 150);
+        assert_eq!(step(150, How::Choose, 25, range()), 50);
+        assert_eq!(step(50, How::Less, 25, range()), 50);
+    }
+
+    #[test]
+    fn long_texts_are_cut() {
+        assert_eq!(shorten("short", 10), "short");
+        assert_eq!(shorten("åäöåäöåäöåäö", 6), "åäö...");
     }
 }

@@ -3,7 +3,10 @@
 mod bike;
 mod hud;
 pub mod physics;
+mod scenery;
 pub mod street;
+pub mod terrain;
+pub mod workout;
 
 use bevy::{camera::ScalingMode, light::CascadeShadowConfigBuilder, prelude::*};
 use rand::RngExt;
@@ -11,8 +14,12 @@ use rand::RngExt;
 use crate::{
     Screen,
     sensors::{Sensors, Slot},
+    settings::Settings,
 };
-use street::{HOUSES, Kind, LOT, Landing};
+use scenery::{Art, Marker, OfTheDay};
+use street::{HOUSES, Kind, Landing};
+use terrain::{Terrain, Tile};
+use workout::Workout;
 
 pub const DAYS: [&str; 7] = [
     "Monday",
@@ -26,6 +33,8 @@ pub const DAYS: [&str; 7] = [
 const START_PAPERS: u32 = 12;
 const BUNDLE_PAPERS: u32 = 10;
 const START_LIVES: u32 = 4;
+/// What a crash costs during a workout, instead of a life.
+const CRASH_COST: u32 = 200;
 const CRASH_SECONDS: f32 = 1.6;
 const SAFE_SECONDS: f32 = 2.5;
 const STEER_SPEED: f32 = 5.5;
@@ -39,31 +48,54 @@ pub struct Round {
     pub day: usize,
     pub score: u32,
     pub lives: u32,
-    pub subscribers: [bool; HOUSES],
-    /// Scales the trainer's load, in percent.
-    pub effort: u32,
+    /// One for each house on the street.
+    pub subscribers: Vec<bool>,
+    pub settings: Settings,
+    pub workout: Option<Workout>,
+    /// The workout as hills, for the whole week.
+    profile: Vec<Tile>,
     pub result: DayResult,
 }
 
 impl Default for Round {
     fn default() -> Self {
-        Self {
-            day: 0,
-            score: 0,
-            lives: START_LIVES,
-            subscribers: street::first_subscribers(&mut rand::rng()),
-            effort: 100,
-            result: DayResult::default(),
-        }
+        Self::new(Settings::default(), None)
     }
 }
 
 impl Round {
+    pub fn new(settings: Settings, workout: Option<Workout>) -> Self {
+        let profile = workout
+            .as_ref()
+            .map(|workout| terrain::profile(workout, settings.ftp as f32))
+            .unwrap_or_default();
+        // The whole workout fits in the week.
+        let tiles_a_day = profile.len().div_ceil(DAYS.len());
+        let houses = tiles_a_day.div_ceil(Terrain::tiles_per_day(1)).max(HOUSES);
+        Self {
+            day: 0,
+            score: 0,
+            lives: START_LIVES,
+            subscribers: street::first_subscribers(houses, &mut rand::rng()),
+            settings,
+            workout,
+            profile,
+            result: DayResult::default(),
+        }
+    }
+
     pub fn restart(&mut self) {
-        *self = Self {
-            effort: self.effort,
-            ..default()
-        };
+        *self = Self::new(self.settings.clone(), self.workout.take());
+    }
+
+    /// The trainer's load compared to a real road.
+    fn effort(&self) -> f32 {
+        self.settings.effort as f32 / 100.0
+    }
+
+    /// The power the workout asks for, in watts.
+    pub fn target(&self, effort: Option<f32>) -> Option<f32> {
+        Some(effort? * self.settings.ftp as f32 * self.effort())
     }
 
     pub fn subscriber_count(&self) -> usize {
@@ -140,6 +172,8 @@ pub struct Rider {
     /// Seconds left of not being able to crash again.
     safe: f32,
     lean: f32,
+    /// Follows the slope of the road.
+    pitch: Quat,
     /// Cadence of a rider without sensors.
     pub keyboard_cadence: f32,
 }
@@ -153,6 +187,7 @@ impl Default for Rider {
             crashed: 0.0,
             safe: 0.0,
             lean: 0.0,
+            pitch: Quat::IDENTITY,
             keyboard_cadence: 75.0,
         }
     }
@@ -160,6 +195,8 @@ impl Default for Rider {
 
 #[derive(Component)]
 struct Paper {
+    /// Its height here is above the ground.
+    position: Vec3,
     velocity: Vec3,
 }
 
@@ -170,53 +207,33 @@ pub struct Solid(pub Kind);
 #[derive(Component)]
 struct Traffic(f32);
 
-/// The mat or mailbox flag that shows whether a house has its paper.
-#[derive(Component)]
-struct Marker(usize);
-
-/// Removed when the next day starts.
-#[derive(Component)]
-struct OfTheDay;
-
-#[derive(Resource)]
-struct Art {
-    houses: Vec<Handle<WorldAsset>>,
-    cars: Vec<Handle<WorldAsset>>,
-    trees: Vec<Handle<WorldAsset>>,
-    road: Handle<WorldAsset>,
-    lamp: Handle<WorldAsset>,
-    bush: Handle<WorldAsset>,
-    hydrant: Handle<WorldAsset>,
-    bench: Handle<WorldAsset>,
-    dumpster: Handle<WorldAsset>,
-    bundle: Handle<WorldAsset>,
-    cube: Handle<Mesh>,
-    paper: Handle<Mesh>,
-    grass: Handle<StandardMaterial>,
-    lawn: Handle<StandardMaterial>,
-    pavement: Handle<StandardMaterial>,
-    white: Handle<StandardMaterial>,
-    waiting: Handle<StandardMaterial>,
-    done: Handle<StandardMaterial>,
-    broken: Handle<StandardMaterial>,
-    finish: Handle<StandardMaterial>,
-    throw: Handle<AudioSource>,
-    shift: Handle<AudioSource>,
-    pickup: Handle<AudioSource>,
-    smash: Handle<AudioSource>,
+/// A new round with the choices from last time.
+fn saved_round() -> Round {
+    let mut settings = Settings::load();
+    let workout = settings.workout.as_ref().and_then(|path| {
+        Workout::open(path)
+            .inspect_err(|error| warn!("{}: {error}", path.display()))
+            .ok()
+    });
+    if workout.is_none() {
+        settings.workout = None;
+    }
+    Round::new(settings, workout)
 }
 
 pub fn plugin(app: &mut App) {
-    app.init_resource::<Round>()
+    app.insert_resource(saved_round())
         .init_resource::<Day>()
-        .insert_resource(ClearColor(Color::srgb(0.5, 0.8, 0.6)))
+        .init_resource::<Terrain>()
+        .init_resource::<scenery::Plan>()
+        .insert_resource(ClearColor(scenery::GRASS))
         .insert_resource(GlobalAmbientLight {
             brightness: 550.0,
             color: Color::srgb(0.85, 0.92, 1.0),
             ..default()
         })
         .add_plugins(hud::plugin)
-        .add_systems(Startup, (load, set_the_scene, start_day).chain())
+        .add_systems(Startup, (scenery::load, set_the_scene, start_day).chain())
         .add_systems(OnEnter(Screen::NewDay), start_day)
         .add_systems(
             Update,
@@ -236,65 +253,13 @@ pub fn plugin(app: &mut App) {
                     .run_if(in_state(Screen::Riding)),
                 bike::animate.run_if(in_state(Screen::Riding)),
                 follow.after(collide),
+                scenery::build.after(follow),
             ),
         )
         .add_systems(OnEnter(Screen::Paused), light_load)
         .add_systems(OnEnter(Screen::Summary), light_load)
         .add_systems(OnEnter(Screen::Menu), release_trainer)
         .add_systems(OnEnter(Screen::Devices), release_trainer);
-}
-
-fn load(
-    mut commands: Commands,
-    assets: Res<AssetServer>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-) {
-    let model = |path: String| assets.load(GltfAssetLabel::Scene(0).from_asset(path));
-    let kaykit = |name: &str| model(format!("kaykit/{name}.gltf"));
-    let mut paint = |red, green, blue| {
-        materials.add(StandardMaterial {
-            base_color: Color::srgb(red, green, blue),
-            perceptual_roughness: 0.95,
-            reflectance: 0.1,
-            ..default()
-        })
-    };
-    commands.insert_resource(Art {
-        houses: ["A", "B", "C", "D", "E", "F", "G", "H"]
-            .iter()
-            .map(|name| kaykit(&format!("building_{name}_withoutBase")))
-            .collect(),
-        cars: ["hatchback", "police", "sedan", "stationwagon", "taxi"]
-            .iter()
-            .map(|name| kaykit(&format!("car_{name}")))
-            .collect(),
-        trees: ["grass-trees", "grass-trees-tall"]
-            .iter()
-            .map(|name| model(format!("kenney/{name}.glb")))
-            .collect(),
-        road: kaykit("road_straight"),
-        lamp: kaykit("streetlight"),
-        bush: kaykit("bush"),
-        hydrant: kaykit("firehydrant"),
-        bench: kaykit("bench"),
-        dumpster: kaykit("dumpster"),
-        bundle: kaykit("box_A"),
-        cube: meshes.add(Cuboid::default()),
-        paper: meshes.add(Cylinder::new(0.09, 0.5)),
-        grass: paint(0.40, 0.72, 0.50),
-        lawn: paint(0.52, 0.82, 0.42),
-        pavement: paint(0.62, 0.62, 0.64),
-        white: paint(0.95, 0.95, 0.92),
-        waiting: paint(0.9, 0.15, 0.1),
-        done: paint(0.1, 0.55, 0.95),
-        broken: paint(0.1, 0.1, 0.1),
-        finish: paint(0.98, 0.8, 0.1),
-        throw: assets.load("sounds/placement-a.ogg"),
-        shift: assets.load("sounds/toggle.ogg"),
-        pickup: assets.load("sounds/removal-a.ogg"),
-        smash: assets.load("sounds/impact.ogg"),
-    });
 }
 
 fn camera_offset() -> Vec3 {
@@ -333,20 +298,31 @@ fn set_the_scene(
     bike::spawn(&mut commands, &mut meshes, &mut materials);
 }
 
-/// Clears the street and builds the one for the current day.
+/// Gets everything ready for the current day.
 fn start_day(
     mut commands: Commands,
-    art: Res<Art>,
     round: Res<Round>,
     mut day: ResMut<Day>,
+    mut terrain: ResMut<Terrain>,
+    mut plan: ResMut<scenery::Plan>,
     old: Query<Entity, With<OfTheDay>>,
     rider: Single<(&mut Rider, &mut Transform)>,
 ) {
     for entity in &old {
         commands.entity(entity).despawn();
     }
+    let houses = round.subscribers.len();
+    let skip = round.day * Terrain::tiles_per_day(houses);
+    *terrain = Terrain::new(&round.profile, skip, houses);
+    *plan = scenery::Plan::new(street::things(
+        round.day as u32 + 1,
+        houses,
+        &mut rand::rng(),
+    ));
     let (mut rider, mut transform) = rider.into_inner();
-    *transform = Transform::from_xyz(-1.0, 0.0, 0.0).with_scale(Vec3::splat(bike::SIZE));
+    *transform = terrain
+        .lying(-1.0, 0.0, 0.0)
+        .with_scale(Vec3::splat(bike::SIZE));
     *rider = Rider {
         gear: rider.gear,
         keyboard_cadence: rider.keyboard_cadence,
@@ -354,192 +330,12 @@ fn start_day(
     };
     *day = Day {
         papers: START_PAPERS,
-        delivered: vec![false; HOUSES],
-        angry: vec![false; HOUSES],
+        delivered: vec![false; houses],
+        angry: vec![false; houses],
         next_car: 4.0,
         ..default()
     };
     day.say(DAYS[round.day]);
-
-    let mut random = rand::rng();
-    let mut model = |scene: &Handle<WorldAsset>, transform: Transform, solid: Option<Kind>| {
-        let mut entity = commands.spawn((OfTheDay, WorldAssetRoot(scene.clone()), transform));
-        if let Some(kind) = solid {
-            entity.insert(Solid(kind));
-        }
-    };
-
-    // The street goes on for a bit before the first house and after the last.
-    let (start, end) = (40.0, street::FINISH - 60.0);
-    for i in 0..((start - end) / 10.0) as usize {
-        model(
-            &art.road,
-            Transform::from_xyz(0.0, -0.5, start - 10.0 * i as f32).with_scale(Vec3::splat(5.0)),
-            None,
-        );
-    }
-    for i in 0..((start - end) / LOT) as usize {
-        let z = start - LOT * i as f32;
-        for x in [12.0, 20.0] {
-            let tree = &art.trees[random.random_range(0..art.trees.len())];
-            model(
-                tree,
-                Transform::from_xyz(x, -0.2, z + random.random_range(-4.0..4.0))
-                    .with_rotation(Quat::from_rotation_y(random.random_range(0.0..6.0)))
-                    .with_scale(Vec3::splat(random.random_range(5.0..7.0))),
-                None,
-            );
-        }
-        model(
-            &art.lamp,
-            Transform::from_xyz(5.4, 0.0, z)
-                .with_rotation(Quat::from_rotation_y(0.0))
-                .with_scale(Vec3::splat(5.0)),
-            None,
-        );
-    }
-
-    for lot in 0..HOUSES {
-        let z = street::lot_z(lot);
-        let house = &art.houses[random.random_range(0..art.houses.len())];
-        // The models face positive z, and have a base that is left out.
-        model(
-            house,
-            Transform::from_xyz(street::HOUSE_X, -0.5, z)
-                .with_rotation(Quat::from_rotation_y(std::f32::consts::FRAC_PI_2))
-                .with_scale(Vec3::splat(5.0)),
-            None,
-        );
-        for side in [-1.0, 1.0] {
-            if random.random_bool(0.6) {
-                model(
-                    &art.bush,
-                    Transform::from_xyz(-12.6, 0.0, z + side * random.random_range(3.6..5.0))
-                        .with_scale(Vec3::splat(3.5)),
-                    None,
-                );
-            }
-        }
-        if random.random_bool(0.5) {
-            let tree = &art.trees[random.random_range(0..art.trees.len())];
-            model(
-                tree,
-                Transform::from_xyz(-25.0, -0.2, z - 8.0).with_scale(Vec3::splat(7.0)),
-                None,
-            );
-        }
-    }
-
-    for thing in street::things(round.day as u32 + 1, &mut random) {
-        let (scene, scale, turn) = match thing.kind {
-            Kind::Hydrant => (&art.hydrant, 5.0, 0.0),
-            Kind::Bench => (&art.bench, 5.0, 1.0),
-            Kind::Dumpster => (&art.dumpster, 3.2, 1.0),
-            Kind::Car => (&art.cars[random.random_range(0..art.cars.len())], 5.0, 2.0),
-            Kind::Bundle => (&art.bundle, 4.0, 0.0),
-        };
-        let height = if thing.kind == Kind::Car { 0.35 } else { 0.0 };
-        model(
-            scene,
-            Transform::from_xyz(thing.x, height, thing.z)
-                .with_rotation(Quat::from_rotation_y(turn * std::f32::consts::FRAC_PI_2))
-                .with_scale(Vec3::splat(scale)),
-            Some(thing.kind),
-        );
-    }
-
-    // Boxes: ground, paths, mats and mailboxes.
-    let mut slab =
-        |material: &Handle<StandardMaterial>, at: Vec3, size: Vec3, marker: Option<usize>| {
-            let mut entity = commands.spawn((
-                OfTheDay,
-                Mesh3d(art.cube.clone()),
-                MeshMaterial3d(material.clone()),
-                Transform::from_translation(at).with_scale(size),
-            ));
-            if let Some(lot) = marker {
-                entity.insert(Marker(lot));
-            }
-        };
-    let (middle, length) = ((start + end) / 2.0, start - end + 60.0);
-    slab(
-        &art.grass,
-        Vec3::new(0.0, -0.6, middle),
-        Vec3::new(140.0, 0.2, length),
-        None,
-    );
-    slab(
-        &art.pavement,
-        Vec3::new(-6.4, -0.05, middle),
-        Vec3::new(3.0, 0.1, length),
-        None,
-    );
-    slab(
-        &art.grass,
-        Vec3::new(-39.0, -0.1, middle),
-        Vec3::new(62.2, 0.16, length),
-        None,
-    );
-    slab(
-        &art.grass,
-        Vec3::new(35.0, -0.1, middle),
-        Vec3::new(60.0, 0.2, length),
-        None,
-    );
-    slab(
-        &art.finish,
-        Vec3::new(-1.2, 0.02, street::FINISH),
-        Vec3::new(13.0, 0.06, 1.0),
-        None,
-    );
-    for (lot, subscribes) in round.subscribers.into_iter().enumerate() {
-        let z = street::lot_z(lot);
-        slab(
-            if subscribes { &art.lawn } else { &art.grass },
-            Vec3::new(-12.0, -0.05, z),
-            Vec3::new(8.2, 0.12, LOT - 0.5),
-            None,
-        );
-        slab(
-            &art.pavement,
-            Vec3::new(-10.6, -0.02, z),
-            Vec3::new(5.6, 0.1, 1.6),
-            None,
-        );
-        if !subscribes {
-            continue;
-        }
-        let porch = (street::HOUSE_FRONT + street::PORCH_EDGE) / 2.0;
-        slab(
-            &art.waiting,
-            Vec3::new(porch, 0.03, z),
-            Vec3::new(
-                street::PORCH_EDGE - street::HOUSE_FRONT,
-                0.06,
-                street::PORCH_HALF_WIDTH * 2.0,
-            ),
-            Some(lot),
-        );
-        let mailbox = z + street::MAILBOX_Z;
-        slab(
-            &art.white,
-            Vec3::new(street::MAILBOX_X, 0.55, mailbox),
-            Vec3::new(0.12, 1.1, 0.12),
-            None,
-        );
-        slab(
-            &art.white,
-            Vec3::new(street::MAILBOX_X, 1.3, mailbox),
-            Vec3::new(0.75, 0.5, 0.5),
-            None,
-        );
-        slab(
-            &art.waiting,
-            Vec3::new(street::MAILBOX_X, 1.72, mailbox),
-            Vec3::new(0.7, 0.34, 0.12),
-            Some(lot),
-        );
-    }
 }
 
 fn sound(commands: &mut Commands, source: &Handle<AudioSource>) {
@@ -554,6 +350,7 @@ fn ride(
     mut sensors: ResMut<Sensors>,
     round: Res<Round>,
     art: Res<Art>,
+    terrain: Res<Terrain>,
     mut day: ResMut<Day>,
     rider: Single<(&mut Rider, &mut Transform)>,
 ) {
@@ -591,26 +388,29 @@ fn ride(
         rider.cadence = 0.0;
         sensors.set_load(Some(PAUSE_LOAD));
         let fallen = (CRASH_SECONDS - rider.crashed).min(0.25) / 0.25;
-        transform.rotation = Quat::from_rotation_z(-1.4 * fallen);
+        transform.rotation = rider.pitch * Quat::from_rotation_z(-1.4 * fallen);
         if rider.crashed <= 0.0 {
-            transform.rotation = Quat::IDENTITY;
+            transform.rotation = rider.pitch;
             rider.safe = SAFE_SECONDS;
         }
         return;
     }
 
+    let grade = terrain.grade(transform.translation.z);
     sensors.set_load(Some(physics::trainer_load(
         cadence,
         rider.gear,
-        round.effort as f32 / 100.0,
+        grade,
+        round.effort(),
+        round.target(terrain.effort(transform.translation.z)),
     )));
     let braking = pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
-    let wanted = physics::wanted_speed(cadence, power, rider.gear);
-    rider.speed = physics::step_speed(rider.speed, wanted, braking, seconds);
+    let wanted = physics::wanted_speed(cadence, power, rider.gear, grade);
+    rider.speed = physics::step_speed(rider.speed, wanted, grade, braking, seconds);
     // Without a cadence sensor, let the legs turn at a pace that fits the speed.
     rider.cadence = cadence.unwrap_or_else(|| {
         if power.is_some_and(|power| power > 0.0) {
-            rider.speed / physics::speed_from_cadence(1.0, rider.gear)
+            (rider.speed / physics::speed_from_cadence(1.0, rider.gear)).min(110.0)
         } else {
             0.0
         }
@@ -624,8 +424,12 @@ fn ride(
     let x = transform.translation.x + rider.lean * STEER_SPEED * seconds;
     transform.translation.x = x.clamp(street::LEFTMOST, street::RIGHTMOST);
     transform.translation.z -= rider.speed * seconds;
-    transform.rotation =
-        Quat::from_rotation_y(-rider.lean * 0.35) * Quat::from_rotation_z(-rider.lean * 0.22);
+    transform.translation.y = terrain.height(transform.translation.z);
+    let tilt = terrain.tilt(transform.translation.z);
+    rider.pitch = rider.pitch.slerp(tilt, 1.0 - (-seconds * 8.0).exp());
+    transform.rotation = rider.pitch
+        * Quat::from_rotation_y(-rider.lean * 0.35)
+        * Quat::from_rotation_z(-rider.lean * 0.22);
 
     day.speed.add(Some(rider.speed), seconds);
     day.power.add(sensors.power(), seconds);
@@ -638,6 +442,7 @@ fn traffic(
     time: Res<Time>,
     art: Res<Art>,
     round: Res<Round>,
+    terrain: Res<Terrain>,
     mut day: ResMut<Day>,
     rider: Single<&Transform, With<Rider>>,
     mut cars: Query<(Entity, &Traffic, &mut Transform), Without<Rider>>,
@@ -645,13 +450,14 @@ fn traffic(
     let seconds = time.delta_secs();
     let here = rider.translation.z;
     for (entity, car, mut transform) in &mut cars {
-        transform.translation.z += car.0 * seconds;
-        if transform.translation.z > here + 40.0 {
+        let z = transform.translation.z + car.0 * seconds;
+        *transform = scenery::car(&terrain, street::ONCOMING_X, z);
+        if z > here + 40.0 {
             commands.entity(entity).despawn();
         }
     }
     day.next_car -= seconds;
-    if day.next_car > 0.0 || here < street::FINISH + 60.0 {
+    if day.next_car > 0.0 || here < street::finish(round.subscribers.len()) + 60.0 {
         return;
     }
     let mut random = rand::rng();
@@ -663,7 +469,7 @@ fn traffic(
         Solid(Kind::Car),
         Traffic(6.0 + hurry * 0.6),
         WorldAssetRoot(model.clone()),
-        Transform::from_xyz(street::ONCOMING_X, 0.35, here - 70.0).with_scale(Vec3::splat(5.0)),
+        scenery::car(&terrain, street::ONCOMING_X, here - 70.0),
     ));
 }
 
@@ -691,8 +497,14 @@ fn collide(
             commands.entity(entity).despawn();
         } else if rider.crashed <= 0.0 && rider.safe <= 0.0 {
             rider.crashed = CRASH_SECONDS;
-            round.lives = round.lives.saturating_sub(1);
-            day.say("Crash!");
+            if round.workout.is_some() {
+                // Nobody should have to end a workout early.
+                round.score = round.score.saturating_sub(CRASH_COST);
+                day.say(format!("Crash! -{CRASH_COST}"));
+            } else {
+                round.lives = round.lives.saturating_sub(1);
+                day.say("Crash!");
+            }
             sound(&mut commands, &art.smash);
             // Out of the way, so that the rider does not hit it again.
             commands.entity(entity).despawn();
@@ -721,6 +533,7 @@ fn throw_paper(
     commands.spawn((
         OfTheDay,
         Paper {
+            position: Vec3::new(at.translation.x, 1.4, at.translation.z),
             velocity: street::throw(rider.speed),
         },
         Mesh3d(art.paper.clone()),
@@ -733,6 +546,7 @@ fn fly_papers(
     mut commands: Commands,
     time: Res<Time>,
     art: Res<Art>,
+    terrain: Res<Terrain>,
     mut round: ResMut<Round>,
     mut day: ResMut<Day>,
     mut papers: Query<(Entity, &mut Paper, &mut Transform)>,
@@ -742,12 +556,9 @@ fn fly_papers(
     for (entity, mut paper, mut transform) in &mut papers {
         transform.rotate_x(12.0 * seconds);
         transform.rotate_z(9.0 * seconds);
-        let landing = street::fly(
-            &mut transform.translation,
-            &mut paper.velocity,
-            seconds,
-            &round.subscribers,
-        );
+        let Paper { position, velocity } = &mut *paper;
+        let landing = street::fly(position, velocity, seconds, &round.subscribers);
+        transform.translation = *position + Vec3::Y * terrain.height(position.z);
         let Some(landing) = landing else { continue };
         commands.entity(entity).remove::<Paper>();
         let mut mark = |lot: usize, material: &Handle<StandardMaterial>| {
@@ -801,7 +612,7 @@ fn finish_day(
     mut next: ResMut<NextState<Screen>>,
 ) {
     let (rider, at) = *rider;
-    let finished = at.translation.z < street::FINISH;
+    let finished = at.translation.z < street::finish(round.subscribers.len());
     let out = round.lives == 0 && rider.crashed <= 0.0;
     if !finished && !out {
         return;
@@ -818,7 +629,7 @@ fn finish_day(
             result.bonus += 1000;
         }
         round.score += result.bonus;
-        for lot in 0..HOUSES {
+        for lot in 0..round.subscribers.len() {
             if !day.delivered[lot] || day.angry[lot] {
                 round.subscribers[lot] = false;
             }
@@ -842,9 +653,9 @@ fn finish_day(
 }
 
 /// Counts the day's customers: served, and lost.
-fn settle(subscribers: &[bool; HOUSES], delivered: &[bool], angry: &[bool]) -> DayResult {
+fn settle(subscribers: &[bool], delivered: &[bool], angry: &[bool]) -> DayResult {
     let mut result = DayResult::default();
-    for lot in (0..HOUSES).filter(|lot| subscribers[*lot]) {
+    for lot in (0..subscribers.len()).filter(|lot| subscribers[*lot]) {
         result.customers += 1;
         result.delivered += usize::from(delivered[lot]);
         result.lost += usize::from(!delivered[lot] || angry[lot]);
@@ -869,15 +680,13 @@ fn release_trainer(mut sensors: ResMut<Sensors>) {
 }
 
 fn follow(
+    terrain: Res<Terrain>,
     rider: Single<&Transform, (With<Rider>, Without<Camera3d>)>,
     mut camera: Single<&mut Transform, With<Camera3d>>,
 ) {
     // Look ahead of the rider, and mostly keep the street still sideways.
-    let focus = Vec3::new(
-        -5.5 + rider.translation.x * 0.25,
-        0.0,
-        rider.translation.z - 5.5,
-    );
+    let z = rider.translation.z - 5.5;
+    let focus = Vec3::new(-5.5 + rider.translation.x * 0.25, terrain.height(z), z);
     camera.translation = focus + camera_offset();
 }
 
@@ -908,5 +717,20 @@ mod tests {
         average.add(None, 5.0);
         average.add(Some(200.0), 3.0);
         assert_eq!(average.get(), Some(175.0));
+    }
+
+    #[test]
+    fn a_workout_fits_in_the_week() {
+        let hour = Workout::parse(
+            "<workout_file><workout><SteadyState Duration='3600' Power='0.7'/></workout></workout_file>",
+            "hour",
+        )
+        .unwrap();
+        let round = Round::new(Settings::default(), Some(hour));
+        let houses = round.subscribers.len();
+        assert!(houses > HOUSES);
+        assert!(Terrain::tiles_per_day(houses) * DAYS.len() >= round.profile.len());
+        assert_eq!(round.target(Some(0.7)), Some(140.0));
+        assert_eq!(Round::default().subscribers.len(), HOUSES);
     }
 }

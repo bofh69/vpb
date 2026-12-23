@@ -1,7 +1,7 @@
 //! Plays the game by pressing its keys and saves screenshots, to check that the
 //! whole program works:
 //!
-//!     cargo run --example autoplay -- <folder> [device name]
+//!     cargo run --example autoplay -- <folder> [device name] [workout file]
 //!
 //! With a device name, it first waits for that trainer and uses it. Without one,
 //! it rides recklessly along the parked cars until the game is over.
@@ -16,36 +16,48 @@ use bevy::{
 };
 use vpb::{
     Screen,
-    game::{Day, Rider, Round, Solid, street},
+    game::{Day, Rider, Round, Solid, physics, street, terrain::Terrain, workout::Workout},
     sensors::{ConnectionState, Sensors, Slot},
+    settings::Settings,
 };
 
 #[derive(Resource)]
 struct Script {
     folder: PathBuf,
     device: Option<String>,
+    hilly: bool,
     step: usize,
     since: f32,
     shots: usize,
     presses: usize,
     revision: u32,
     crashes: u32,
+    looks: u32,
     frames: u32,
 }
 
 fn main() -> AppExit {
     let mut arguments = std::env::args().skip(1);
     let folder = PathBuf::from(arguments.next().expect("a folder for the screenshots"));
+    let device = arguments.next();
+    let workout = arguments
+        .next()
+        .map(|file| Workout::open(&PathBuf::from(file)).expect("a workout file"));
+    let hilly = workout.is_some();
     let mut app = vpb::app();
+    // Ignores the choices of whoever plays on this computer, and never saves.
+    app.insert_resource(Round::new(Settings::default(), workout));
     app.insert_resource(Script {
         folder,
-        device: arguments.next(),
+        device,
+        hilly,
         step: 0,
         since: 0.0,
         shots: 0,
         presses: 0,
         revision: 0,
         crashes: 0,
+        looks: 0,
         frames: 0,
     })
     // The real mouse must not interfere.
@@ -67,8 +79,10 @@ fn play(
     sensors: Res<Sensors>,
     round: Res<Round>,
     day: Res<Day>,
+    terrain: Res<Terrain>,
     rider: Single<(&Rider, &Transform)>,
     things: Query<(&Solid, &Transform), Without<Rider>>,
+    mut next: ResMut<NextState<Screen>>,
     mut exit: MessageWriter<AppExit>,
 ) {
     keys.reset_all();
@@ -88,6 +102,27 @@ fn play(
         script.since = 0.0;
     };
 
+    // First has a look at the screen for choosing a workout.
+    if script.hilly && script.step == 0 {
+        match script.looks {
+            0 if since > 4.0 => {
+                next.set(Screen::Workout);
+                script.looks = 1;
+            }
+            1 if since > 5.0 => {
+                shot(&mut script, "workout");
+                script.looks = 2;
+            }
+            2 if since > 6.0 => {
+                keys.press(KeyCode::Escape);
+                script.looks = 3;
+            }
+            _ => {}
+        }
+        if since < 7.0 {
+            return;
+        }
+    }
     match script.step {
         // Models and shaders take a while to load the first time.
         0 if since > 4.0 => {
@@ -177,6 +212,9 @@ fn play(
             }
             if script.device.is_some() {
                 ride(&mut keys, &round, &day, *rider, &things);
+                if let Some(target) = round.target(terrain.effort(rider.1.translation.z)) {
+                    shift(&mut keys, *rider, &terrain, target, script.frames);
+                }
             } else {
                 keys.press(KeyCode::ArrowRight);
                 keys.press(KeyCode::KeyW);
@@ -194,9 +232,15 @@ fn play(
             let places = [
                 -10.0, -45.0, -58.0, -75.0, -100.0, -300.0, -325.0, -700.0, -823.0,
             ];
-            if places.get(script.shots - 3).is_some_and(|place| z < *place) {
+            if places
+                .get(script.shots - 3 - usize::from(script.hilly))
+                .is_some_and(|place| z < *place)
+            {
                 info!(
-                    "at {z:.0}: {:.1} km/h, {:?} W, {:?} rpm, {:?} bpm",
+                    "at {z:.0}: {:.1} %, gear {}, target {:?}, {:.1} km/h, {:?} W, {:?} rpm, {:?} bpm",
+                    terrain.grade(z) * 100.0,
+                    rider.0.gear + 1,
+                    round.target(terrain.effort(z)),
                     rider.0.speed * 3.6,
                     sensors.power(),
                     sensors.cadence(),
@@ -212,6 +256,30 @@ fn play(
         14 if since > 2.0 => {
             exit.write(AppExit::Success);
         }
+        _ => {}
+    }
+}
+
+/// Changes gear towards the one that takes the workout's power.
+fn shift(
+    keys: &mut ButtonInput<KeyCode>,
+    (rider, at): (&Rider, &Transform),
+    terrain: &Terrain,
+    target: f32,
+    frame: u32,
+) {
+    if !frame.is_multiple_of(20) {
+        return;
+    }
+    let grade = terrain.grade(at.translation.z);
+    let miss = |gear: usize| {
+        let speed = physics::speed_from_cadence(rider.cadence, gear);
+        (physics::power_at(speed, grade) - target).abs()
+    };
+    let best = (0..physics::GEARS.len()).min_by(|a, b| miss(*a).total_cmp(&miss(*b)));
+    match best {
+        Some(best) if best > rider.gear => keys.press(KeyCode::ArrowUp),
+        Some(best) if best < rider.gear => keys.press(KeyCode::ArrowDown),
         _ => {}
     }
 }
@@ -246,7 +314,7 @@ fn ride(
         }
     }
     // Where a paper thrown now would come down.
-    let mut position = at + Vec3::Y * 1.4;
+    let mut position = Vec3::new(at.x, 1.4, at.z);
     let mut velocity = street::throw(rider.speed);
     let step = Duration::from_millis(16).as_secs_f32();
     let landing = loop {

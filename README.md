@@ -2,7 +2,7 @@
 
 Deliver newspapers by pedalling a smart trainer, in the spirit of the arcade
 game Paperboy. The faster you pedal, and the higher the gear, the faster the
-bike goes and the harder the trainer gets.
+bike goes and the harder the trainer gets. Zwift workouts can become hills.
 
 ![Riding](docs/ride.png)
 
@@ -38,10 +38,27 @@ few turns or put on the strap to wake a sensor up.
 - Most trainers accept one app at a time, so close other training apps first.
 
 The trainer runs in target power (ERG) mode. The game works out what the road
-would demand at your cadence and gear and sets that, between 25 and 600 W.
+would demand at your cadence, gear and hill and sets that, between 25 and 600 W.
 **Trainer resistance** in the menu scales it.
 
 Without a trainer or sensor, you can play with the keyboard.
+
+## Hills from Zwift workouts
+
+Without a workout the road is flat. Choose **Hills** in the menu to pick a Zwift
+workout file (`.zwo`) and set your FTP. Hard parts become uphills, easy parts
+downhills, and an easy endurance pace is flat. There is a workout to try in
+[examples/hills.zwo](examples/hills.zwo).
+
+- Hills make the trainer harder or easier, like the gears do. Shift down on the
+  way up and up on the way down, until your power matches the target shown.
+- Each hill is as long as it takes to ride at the target. If you ride slower or
+  faster than that, its time changes.
+- The workout is spread over the seven days, so a long one gives longer streets.
+- A crash costs points instead of a life, so that you can always finish.
+- The hills look steeper than the percentages say, to be easy to see.
+
+Your workout, FTP and trainer resistance are remembered between games.
 
 ## Playing
 
@@ -62,7 +79,7 @@ Without a trainer or sensor, you can play with the keyboard.
 - Customers who get no paper, or a broken window, cancel. Serve everybody and
   you get new ones.
 - Boxes on the road have more papers.
-- Crashing costs a life. There are seven days, each with more in the way.
+- Without a workout, crashing costs a life. There are seven days, each with more in the way.
 
 ## Development
 
@@ -70,12 +87,13 @@ Without a trainer or sensor, you can play with the keyboard.
 cargo test
 cargo run --example scan                 # Lists the trainers and sensors it finds
 cargo run --example fake_trainer         # A pretend WiFi trainer with a rider
-cargo run --example autoplay -- /tmp "Fake trainer"   # Plays a day, saves screenshots
+cargo run --example autoplay -- /tmp "Fake trainer" examples/hills.zwo   # Plays a day, saves screenshots
 ```
 
 - `src/sensors/`: Bluetooth (btleplug), WiFi (`dircon.rs`) and decoding. Runs on
   its own thread.
-- `src/game/`: the street's rules, speed and load, graphics and HUD.
+- `src/game/`: the street's rules, workouts and hills, speed and load, graphics
+  and HUD.
 - `src/menu.rs`: the menus.
 
 ## Licence

@@ -3,6 +3,7 @@
 pub mod game;
 pub mod menu;
 pub mod sensors;
+pub mod settings;
 
 use bevy::{asset::AssetPlugin, prelude::*, window::WindowResolution};
 
@@ -11,6 +12,8 @@ pub enum Screen {
     #[default]
     Menu,
     Devices,
+    /// Choosing a workout.
+    Workout,
     /// Builds the street, then goes straight on to `Riding`.
     NewDay,
     Riding,

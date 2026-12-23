@@ -2,7 +2,7 @@
 
 use bevy::prelude::*;
 
-use super::{DAYS, Day, Rider, Round, physics, street};
+use super::{DAYS, Day, Rider, Round, Terrain, physics, street};
 use crate::{
     Screen,
     sensors::{ConnectionState, Sensors, Slot},
@@ -15,6 +15,8 @@ enum Field {
     Cadence,
     Power,
     HeartRate,
+    Hill,
+    Target,
     Score,
     Status,
     Message,
@@ -81,6 +83,7 @@ fn spawn(mut commands: Commands) {
                     text(Field::Speed, 44.0, Color::WHITE),
                     text(Field::Gear, 22.0, DIM),
                     text(Field::Cadence, 22.0, DIM),
+                    text(Field::Hill, 22.0, DIM),
                 ],
             ),
             (
@@ -94,6 +97,7 @@ fn spawn(mut commands: Commands) {
                 BackgroundColor(PANEL),
                 children![
                     text(Field::Power, 40.0, yellow),
+                    text(Field::Target, 22.0, DIM),
                     text(Field::HeartRate, 40.0, red),
                 ],
             ),
@@ -155,15 +159,18 @@ fn number(value: Option<f32>) -> String {
 fn update(
     rider: Single<(&Rider, &Transform)>,
     round: Res<Round>,
+    terrain: Res<Terrain>,
     day: Res<Day>,
     sensors: Res<Sensors>,
     mut fields: Query<(&Field, &mut Text)>,
     mut progress: Single<&mut Node, With<Progress>>,
 ) {
     let (rider, at) = *rider;
+    let z = at.translation.z;
+    let grade = terrain.grade(z);
     let mut power = sensors.power();
     if !sensors.has_rider() {
-        power = Some(physics::power_at(rider.speed));
+        power = Some(physics::power_at(rider.speed, grade).max(0.0));
     }
     for (field, mut text) in &mut fields {
         let new = match field {
@@ -176,6 +183,16 @@ fn update(
             Field::Power => format!("{} W", number(power)),
             Field::HeartRate => format!("{} bpm", number(sensors.heart_rate())),
             Field::Score => format!("{} points", round.score),
+            Field::Hill if round.workout.is_none() => String::new(),
+            Field::Hill => hill(grade),
+            Field::Target if round.workout.is_none() => String::new(),
+            Field::Target => match round.target(terrain.effort(z)) {
+                Some(watts) => format!("Target {watts:.0} W"),
+                None => "Free ride".into(),
+            },
+            Field::Status if round.workout.is_some() => {
+                format!("{}   Papers {}", DAYS[round.day], day.papers)
+            }
             Field::Status => format!(
                 "{}   Papers {}   Lives {}",
                 DAYS[round.day], day.papers, round.lives
@@ -188,8 +205,19 @@ fn update(
             text.0 = new;
         }
     }
-    let share = (at.translation.z / street::FINISH).clamp(0.0, 1.0);
+    let share = (z / street::finish(round.subscribers.len())).clamp(0.0, 1.0);
     progress.width = percent(share * 100.0);
+}
+
+fn hill(grade: f32) -> String {
+    let percent = grade * 100.0;
+    if percent.abs() < 0.25 {
+        "Flat".into()
+    } else if percent > 0.0 {
+        format!("Uphill {percent:.1} %")
+    } else {
+        format!("Downhill {:.1} %", -percent)
+    }
 }
 
 fn warning(sensors: &Sensors) -> String {

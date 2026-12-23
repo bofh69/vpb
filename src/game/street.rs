@@ -6,11 +6,11 @@
 use bevy::math::{Vec2, Vec3};
 use rand::{Rng, RngExt, seq::SliceRandom};
 
+/// Houses on an ordinary day. Long workouts make for longer streets.
 pub const HOUSES: usize = 50;
 pub const LOT: f32 = 16.0;
-/// Where the first lot begins and the last one ends.
+/// Where the first lot begins.
 pub const FIRST_LOT: f32 = -12.0;
-pub const FINISH: f32 = FIRST_LOT - LOT * HOUSES as f32;
 
 pub const HOUSE_X: f32 = -16.5;
 pub const HOUSE_FRONT: f32 = -13.25;
@@ -30,13 +30,18 @@ const PAPER_RADIUS: f32 = 0.15;
 /// Papers that hit the wall higher than this go through a window.
 const WINDOW: f32 = 1.0;
 
+/// Where the last lot ends.
+pub fn finish(houses: usize) -> f32 {
+    FIRST_LOT - LOT * houses as f32
+}
+
 pub fn lot_z(index: usize) -> f32 {
     FIRST_LOT - LOT * (index as f32 + 0.5)
 }
 
-pub fn lot_at(z: f32) -> Option<usize> {
+pub fn lot_at(z: f32, houses: usize) -> Option<usize> {
     let index = ((FIRST_LOT - z) / LOT).floor();
-    (0.0..HOUSES as f32)
+    (0.0..houses as f32)
         .contains(&index)
         .then_some(index as usize)
 }
@@ -78,10 +83,10 @@ pub fn touches(bike: Vec2, thing: Vec2, half_size: Vec2) -> bool {
 }
 
 /// Puts out the day's obstacles and bundles. Later days have more obstacles.
-pub fn things(day: u32, random: &mut impl Rng) -> Vec<Thing> {
+pub fn things(day: u32, houses: usize, random: &mut impl Rng) -> Vec<Thing> {
     let mut things = Vec::new();
     let chance = (0.25 + 0.07 * day as f64).min(0.8);
-    for lot in 0..HOUSES {
+    for lot in 0..houses {
         let z = lot_z(lot);
         // Leave the first house free, to get going.
         if lot > 0 && random.random_bool(chance) {
@@ -113,11 +118,11 @@ pub fn things(day: u32, random: &mut impl Rng) -> Vec<Thing> {
 }
 
 /// Which houses subscribe on the first day.
-pub fn first_subscribers(random: &mut impl Rng) -> [bool; HOUSES] {
-    let mut houses = [false; HOUSES];
-    houses[..HOUSES * 6 / 10].fill(true);
-    houses.shuffle(random);
-    houses
+pub fn first_subscribers(houses: usize, random: &mut impl Rng) -> Vec<bool> {
+    let mut subscribers = vec![false; houses];
+    subscribers[..houses * 6 / 10].fill(true);
+    subscribers.shuffle(random);
+    subscribers
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -133,17 +138,18 @@ pub fn throw(speed: f32) -> Vec3 {
     Vec3::new(-8.5, 3.2, -speed)
 }
 
-/// Moves a paper in flight, and says where it ends up once it does.
+/// Moves a paper in flight, and says where it ends up once it does. Its height
+/// is above the ground, whatever the ground does.
 pub fn fly(
     position: &mut Vec3,
     velocity: &mut Vec3,
     seconds: f32,
-    subscribers: &[bool; HOUSES],
+    subscribers: &[bool],
 ) -> Option<Landing> {
     velocity.y -= GRAVITY * seconds;
     *position += *velocity * seconds;
     let landed = position.y <= PAPER_RADIUS;
-    let Some(lot) = lot_at(position.z) else {
+    let Some(lot) = lot_at(position.z, subscribers.len()) else {
         return landed.then_some(Landing::Nowhere);
     };
     let along = position.z - lot_z(lot);
@@ -210,10 +216,10 @@ mod tests {
 
     #[test]
     fn lots_cover_the_street() {
-        assert_eq!(lot_at(0.0), None);
-        assert_eq!(lot_at(FINISH - 1.0), None);
+        assert_eq!(lot_at(0.0, HOUSES), None);
+        assert_eq!(lot_at(finish(HOUSES) - 1.0, HOUSES), None);
         for lot in 0..HOUSES {
-            assert_eq!(lot_at(lot_z(lot)), Some(lot));
+            assert_eq!(lot_at(lot_z(lot), HOUSES), Some(lot));
         }
     }
 
@@ -221,7 +227,7 @@ mod tests {
     fn there_is_always_a_way_through() {
         let mut random = StdRng::seed_from_u64(1);
         for day in 1..=7 {
-            let things = things(day, &mut random);
+            let things = things(day, HOUSES, &mut random);
             for step in 0..(HOUSES * LOT as usize) {
                 let z = FIRST_LOT - step as f32;
                 let free = (0..=20).any(|i| {
@@ -247,14 +253,14 @@ mod tests {
     fn days_get_harder() {
         let count = |day| {
             let mut random = StdRng::seed_from_u64(7);
-            things(day, &mut random).len()
+            things(day, HOUSES, &mut random).len()
         };
         assert!(count(7) > count(1));
     }
 
     #[test]
     fn some_houses_subscribe() {
-        let subscribers = first_subscribers(&mut StdRng::seed_from_u64(3));
+        let subscribers = first_subscribers(HOUSES, &mut StdRng::seed_from_u64(3));
         assert_eq!(subscribers.iter().filter(|house| **house).count(), 30);
     }
 }
