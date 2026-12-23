@@ -1,6 +1,7 @@
 //! The paper round itself.
 
 mod bike;
+pub mod dog;
 mod hud;
 pub mod physics;
 mod scenery;
@@ -88,6 +89,11 @@ impl Round {
         *self = Self::new(self.settings.clone(), self.workout.take());
     }
 
+    /// A chase takes the rider off the workout's targets, so it can be left out.
+    fn has_dogs(&self) -> bool {
+        self.workout.is_none() || self.settings.workout_dogs
+    }
+
     /// The trainer's load compared to a real road.
     fn effort(&self) -> f32 {
         self.settings.effort as f32 / 100.0
@@ -147,6 +153,7 @@ pub struct Day {
     power: Average,
     heart_rate: Average,
     next_car: f32,
+    pub chase: Option<dog::Chase>,
     /// A short message for the player, and how long it stays.
     pub message: (String, f32),
 }
@@ -226,6 +233,7 @@ pub fn plugin(app: &mut App) {
         .init_resource::<Day>()
         .init_resource::<Terrain>()
         .init_resource::<scenery::Plan>()
+        .init_resource::<dog::Dogs>()
         .insert_resource(ClearColor(scenery::GRASS))
         .insert_resource(GlobalAmbientLight {
             brightness: 550.0,
@@ -233,7 +241,10 @@ pub fn plugin(app: &mut App) {
             ..default()
         })
         .add_plugins(hud::plugin)
-        .add_systems(Startup, (scenery::load, set_the_scene, start_day).chain())
+        .add_systems(
+            Startup,
+            (scenery::load, dog::load, set_the_scene, start_day).chain(),
+        )
         .add_systems(OnEnter(Screen::NewDay), start_day)
         .add_systems(
             Update,
@@ -244,6 +255,7 @@ pub fn plugin(app: &mut App) {
                     ride,
                     traffic,
                     collide,
+                    dog::chase,
                     throw_paper,
                     fly_papers,
                     finish_day,
@@ -251,7 +263,7 @@ pub fn plugin(app: &mut App) {
                 )
                     .chain()
                     .run_if(in_state(Screen::Riding)),
-                bike::animate.run_if(in_state(Screen::Riding)),
+                (bike::animate, dog::animate).run_if(in_state(Screen::Riding)),
                 follow.after(collide),
                 scenery::build.after(follow),
             ),
@@ -305,6 +317,7 @@ fn start_day(
     mut day: ResMut<Day>,
     mut terrain: ResMut<Terrain>,
     mut plan: ResMut<scenery::Plan>,
+    mut dogs: ResMut<dog::Dogs>,
     old: Query<Entity, With<OfTheDay>>,
     rider: Single<(&mut Rider, &mut Transform)>,
 ) {
@@ -319,6 +332,11 @@ fn start_day(
         houses,
         &mut rand::rng(),
     ));
+    *dogs = dog::Dogs::new(if round.has_dogs() {
+        street::dogs(round.day as u32 + 1, houses, &mut rand::rng())
+    } else {
+        Vec::new()
+    });
     let (mut rider, mut transform) = rider.into_inner();
     *transform = terrain
         .lying(-1.0, 0.0, 0.0)
@@ -473,6 +491,26 @@ fn traffic(
     ));
 }
 
+fn crash(
+    commands: &mut Commands,
+    art: &Art,
+    round: &mut Round,
+    day: &mut Day,
+    rider: &mut Rider,
+    message: &str,
+) {
+    rider.crashed = CRASH_SECONDS;
+    if round.workout.is_some() {
+        // Nobody should have to end a workout early.
+        round.score = round.score.saturating_sub(CRASH_COST);
+        day.say(format!("{message} -{CRASH_COST}"));
+    } else {
+        round.lives = round.lives.saturating_sub(1);
+        day.say(message);
+    }
+    sound(commands, &art.smash);
+}
+
 fn collide(
     mut commands: Commands,
     art: Res<Art>,
@@ -496,16 +534,14 @@ fn collide(
             sound(&mut commands, &art.pickup);
             commands.entity(entity).despawn();
         } else if rider.crashed <= 0.0 && rider.safe <= 0.0 {
-            rider.crashed = CRASH_SECONDS;
-            if round.workout.is_some() {
-                // Nobody should have to end a workout early.
-                round.score = round.score.saturating_sub(CRASH_COST);
-                day.say(format!("Crash! -{CRASH_COST}"));
-            } else {
-                round.lives = round.lives.saturating_sub(1);
-                day.say("Crash!");
-            }
-            sound(&mut commands, &art.smash);
+            crash(
+                &mut commands,
+                &art,
+                &mut round,
+                &mut day,
+                &mut rider,
+                "Crash!",
+            );
             // Out of the way, so that the rider does not hit it again.
             commands.entity(entity).despawn();
             return;
@@ -732,5 +768,21 @@ mod tests {
         assert!(Terrain::tiles_per_day(houses) * DAYS.len() >= round.profile.len());
         assert_eq!(round.target(Some(0.7)), Some(140.0));
         assert_eq!(Round::default().subscribers.len(), HOUSES);
+    }
+
+    #[test]
+    fn dogs_can_be_left_out_of_a_workout() {
+        let workout = Workout::parse(
+            "<workout_file><workout><FreeRide Duration='60'/></workout></workout_file>",
+            "free",
+        )
+        .unwrap();
+        let mut round = Round::new(Settings::default(), Some(workout));
+        assert!(round.has_dogs());
+        round.settings.workout_dogs = false;
+        assert!(!round.has_dogs());
+        // The choice is only about workouts.
+        round.workout = None;
+        assert!(round.has_dogs());
     }
 }

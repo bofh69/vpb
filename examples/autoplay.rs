@@ -3,8 +3,9 @@
 //!
 //!     cargo run --example autoplay -- <folder> [device name] [workout file]
 //!
-//! With a device name, it first waits for that trainer and uses it. Without one,
-//! it rides recklessly along the parked cars until the game is over.
+//! With a device name, it first waits for that trainer and uses it.
+//! With a workout it also rides away from dogs, without one it ignores them.
+//! Without a device name it rides recklessly along the parked cars until the game is over.
 
 use std::{path::PathBuf, time::Duration};
 
@@ -33,6 +34,9 @@ struct Script {
     revision: u32,
     crashes: u32,
     looks: u32,
+    dog_shots: usize,
+    extra: usize,
+    chased: f32,
     frames: u32,
 }
 
@@ -58,6 +62,9 @@ fn main() -> AppExit {
         revision: 0,
         crashes: 0,
         looks: 0,
+        dog_shots: 0,
+        extra: 0,
+        chased: 0.0,
         frames: 0,
     })
     // The real mouse must not interfere.
@@ -212,7 +219,10 @@ fn play(
             }
             if script.device.is_some() {
                 ride(&mut keys, &round, &day, *rider, &things);
-                if let Some(target) = round.target(terrain.effort(rider.1.translation.z)) {
+                let away = day.chase.filter(|_| script.hilly);
+                let target = away.map(|chase| chase.power * 1.15);
+                let effort = terrain.effort(rider.1.translation.z);
+                if let Some(target) = target.or_else(|| round.target(effort)) {
                     shift(&mut keys, *rider, &terrain, target, script.frames);
                 }
             } else {
@@ -227,13 +237,29 @@ fn play(
             script.frames += 1;
             let z = rider.1.translation.z;
             // The start and some of the street at normal speed, the rest faster.
-            let slow = z > -110.0 || (-330.0..-290.0).contains(&z);
+            if day.chase.is_some() {
+                script.chased += game_time.delta_secs();
+            }
+            // Pictures of the first dog, while it chases and afterwards.
+            let ended = day.chase.is_none() && script.chased > 0.0;
+            if script.device.is_some()
+                && (script.dog_shots < 3 && script.chased > [0.4, 2.0, 5.0][script.dog_shots]
+                    || script.dog_shots < 4 && ended)
+            {
+                info!("dog: {:?} at {:.1} km/h", day.chase, rider.0.speed * 3.6);
+                shot(&mut script, "dog");
+                script.dog_shots = if ended { 4 } else { script.dog_shots + 1 };
+                script.extra += 1;
+            }
+            let slow = (day.chase.is_some() && script.dog_shots < 4)
+                || z > -110.0
+                || (-330.0..-290.0).contains(&z);
             game_time.set_relative_speed(if slow { 1.0 } else { 4.0 });
             let places = [
                 -10.0, -45.0, -58.0, -75.0, -100.0, -300.0, -325.0, -700.0, -823.0,
             ];
             if places
-                .get(script.shots - 3 - usize::from(script.hilly))
+                .get(script.shots - 3 - usize::from(script.hilly) - script.extra)
                 .is_some_and(|place| z < *place)
             {
                 info!(

@@ -55,6 +55,8 @@ downhills, and an easy endurance pace is flat. There is a workout to try in
 - Each hill is as long as it takes to ride at the target. If you ride slower or
   faster than that, its time changes.
 - The workout is spread over the seven days, so a long one gives longer streets.
+- A dog that chases you takes you off the target. **Dogs during the workout** in
+  the same menu turns them off.
 - A crash costs points instead of a life, so that you can always finish.
 - The hills look steeper than the percentages say, to be easy to see.
 
@@ -79,6 +81,10 @@ Your workout, FTP and trainer resistance are remembered between games.
 - Customers who get no paper, or a broken window, cancel. Serve everybody and
   you get new ones.
 - Boxes on the road have more papers.
+- A dog waits by a few of the houses, and runs after you once you have passed.
+  Ride faster than the speed shown for about seven seconds, by pedalling faster
+  or shifting up, and it gets tired: 200 points. Keep your usual pace, and it
+  catches you, which counts as a crash.
 - Without a workout, crashing costs a life. There are seven days, each with more in the way.
 
 ## Development

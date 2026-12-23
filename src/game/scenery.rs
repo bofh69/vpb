@@ -15,7 +15,7 @@ use super::{
 pub const GRASS: Color = Color::srgb(0.5, 0.8, 0.6);
 
 /// How far from the rider the street reaches. More than can be seen.
-const AHEAD: f32 = 85.0;
+pub const AHEAD: f32 = 85.0;
 const BEHIND: f32 = 60.0;
 const FIRST_TILE: i32 = -7;
 /// Tiles after the finish.
@@ -55,6 +55,7 @@ pub struct Art {
     pub shift: Handle<AudioSource>,
     pub pickup: Handle<AudioSource>,
     pub smash: Handle<AudioSource>,
+    pub bark: Handle<AudioSource>,
 }
 
 /// What is still to be built.
@@ -130,6 +131,7 @@ pub fn load(
         shift: assets.load("sounds/toggle.ogg"),
         pickup: assets.load("sounds/removal-a.ogg"),
         smash: assets.load("sounds/impact.ogg"),
+        bark: assets.load("sounds/bark.ogg"),
     });
 }
 

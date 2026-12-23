@@ -117,6 +117,17 @@ pub fn things(day: u32, houses: usize, random: &mut impl Rng) -> Vec<Thing> {
     things
 }
 
+/// The houses with a dog, which are spread out along the street.
+pub fn dogs(day: u32, houses: usize, random: &mut impl Rng) -> Vec<usize> {
+    let count = if day < 4 { 2 } else { 3 };
+    // Time to get going first, and to get away before the finish.
+    let (first, last) = (5, houses.saturating_sub(10));
+    let stretch = last.saturating_sub(first) / count;
+    (0..count)
+        .map(|i| first + i * stretch + random.random_range(0..=stretch / 3))
+        .collect()
+}
+
 /// Which houses subscribe on the first day.
 pub fn first_subscribers(houses: usize, random: &mut impl Rng) -> Vec<bool> {
     let mut subscribers = vec![false; houses];
@@ -262,5 +273,18 @@ mod tests {
     fn some_houses_subscribe() {
         let subscribers = first_subscribers(HOUSES, &mut StdRng::seed_from_u64(3));
         assert_eq!(subscribers.iter().filter(|house| **house).count(), 30);
+    }
+
+    #[test]
+    fn dogs_are_spread_out() {
+        let mut random = rand::rng();
+        for day in 1..=7 {
+            for houses in [HOUSES, 300] {
+                let dogs = dogs(day, houses, &mut random);
+                assert!(dogs.len() >= 2);
+                assert!(dogs[0] >= 5 && dogs[dogs.len() - 1] < houses - 8);
+                assert!(dogs.windows(2).all(|pair| pair[1] - pair[0] >= 7));
+            }
+        }
     }
 }

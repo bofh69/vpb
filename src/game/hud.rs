@@ -20,6 +20,7 @@ enum Field {
     Score,
     Status,
     Message,
+    Dog,
     Warning,
 }
 
@@ -144,6 +145,7 @@ fn spawn(mut commands: Commands) {
                         text(Field::Message, 38.0, Color::WHITE),
                         TextShadow::default()
                     ),
+                    (text(Field::Dog, 26.0, yellow), BackgroundColor(PANEL)),
                     (text(Field::Warning, 24.0, red), TextShadow::default()),
                 ],
             ),
@@ -199,6 +201,16 @@ fn update(
             ),
             Field::Message if day.message.1 > 0.0 => day.message.0.clone(),
             Field::Message => String::new(),
+            Field::Dog => day.chase.map_or_else(String::new, |chase| {
+                // Rounded up, so that it is enough.
+                let speed = (chase.speed * 3.6).ceil();
+                let tired = chase.tired * 100.0;
+                if rider.speed >= chase.speed {
+                    format!("Keep it up! The dog is {tired:.0} % tired")
+                } else {
+                    format!("Dog behind you! Ride {speed:.0} km/h ({tired:.0} % tired)")
+                }
+            }),
             Field::Warning => warning(&sensors),
         };
         if text.0 != new {

@@ -30,6 +30,7 @@ enum Action {
     NoWorkout,
     Effort,
     Ftp,
+    Dogs,
     MainMenu,
     Quit,
     Select(Slot),
@@ -46,6 +47,14 @@ impl Action {
                 round.settings.effort
             )),
             Self::Ftp => Some(format!("Your FTP: < {} W >", round.settings.ftp)),
+            Self::Dogs => Some(format!(
+                "Dogs during the workout: < {} >",
+                if round.settings.workout_dogs {
+                    "on"
+                } else {
+                    "off"
+                }
+            )),
             _ => None,
         }
     }
@@ -545,6 +554,9 @@ fn workout_screen(
             18.0,
             DIM,
         );
+        if round.workout.is_some() {
+            menu.setting(&round, Action::Dogs);
+        }
         if let Some(problem) = &dialog.problem {
             menu.text(shorten(problem, 65), 18.0, RED);
         }
@@ -582,7 +594,7 @@ fn navigate(
     ] {
         if keys.just_pressed(key)
             && let Some(item) = items.iter().find(|item| item.index == cursor.0)
-            && matches!(item.action, Action::Effort | Action::Ftp)
+            && matches!(item.action, Action::Effort | Action::Ftp | Action::Dogs)
         {
             activate.write(Activate(item.action.clone(), how));
         }
@@ -660,12 +672,14 @@ fn act(
                 round.settings.save();
                 dialog.redraw = true;
             }
-            Action::Effort | Action::Ftp => {
+            Action::Effort | Action::Ftp | Action::Dogs => {
                 let settings = &mut round.settings;
-                if *action == Action::Effort {
-                    settings.effort = step(settings.effort, *how, 25, settings::EFFORT);
-                } else {
-                    settings.ftp = step(settings.ftp, *how, 5, settings::FTP);
+                match action {
+                    Action::Effort => {
+                        settings.effort = step(settings.effort, *how, 25, settings::EFFORT);
+                    }
+                    Action::Ftp => settings.ftp = step(settings.ftp, *how, 5, settings::FTP),
+                    _ => settings.workout_dogs = !settings.workout_dogs,
                 }
                 settings.save();
                 for (item, children) in &items {

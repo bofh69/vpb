@@ -11,6 +11,8 @@ pub struct Settings {
     /// Scales the trainer's load, in percent.
     pub effort: u32,
     pub workout: Option<PathBuf>,
+    /// Whether dogs give chase during a workout too.
+    pub workout_dogs: bool,
 }
 
 impl Default for Settings {
@@ -19,6 +21,7 @@ impl Default for Settings {
             ftp: 200,
             effort: 100,
             workout: None,
+            workout_dogs: true,
         }
     }
 }
@@ -62,6 +65,7 @@ impl Settings {
                         .filter(|effort| EFFORT.contains(effort))
                         .unwrap_or(100);
                 }
+                "workout_dogs" => settings.workout_dogs = value.trim() != "off",
                 "workout" => settings.workout = Some(value.into()),
                 _ => {}
             }
@@ -70,7 +74,12 @@ impl Settings {
     }
 
     fn to_text(&self) -> String {
-        let mut text = format!("ftp={}\neffort={}\n", self.ftp, self.effort);
+        let mut text = format!(
+            "ftp={}\neffort={}\nworkout_dogs={}\n",
+            self.ftp,
+            self.effort,
+            if self.workout_dogs { "on" } else { "off" }
+        );
         if let Some(workout) = &self.workout {
             text += &format!("workout={}\n", workout.display());
         }
@@ -88,6 +97,7 @@ mod tests {
             ftp: 245,
             effort: 75,
             workout: Some("/some folder/a=b.zwo".into()),
+            workout_dogs: false,
         };
         assert_eq!(Settings::parse(&settings.to_text()), settings);
     }
