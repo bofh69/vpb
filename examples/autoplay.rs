@@ -1,10 +1,11 @@
 //! Plays the game by pressing its keys and saves screenshots, to check that the
 //! whole program works:
 //!
-//!     cargo run --example autoplay -- <folder> [device name] [workout file] [night] [erg] [controller | zwift]
+//!     cargo run --example autoplay -- <folder> [device name] [workout file] [night] [erg] [controller | zwift] [settings=<file>]
 //!
 //! With a device name, it first waits for that trainer and uses it.
 //! With a workout it also rides away from dogs, without one it ignores them.
+//! With a settings file it also remembers its choices there, and uses them the next time.
 //! Without a device name it rides recklessly along the parked cars until the game is over.
 
 use std::{path::PathBuf, time::Duration};
@@ -24,8 +25,8 @@ use bevy::{
 use vpb::{
     Screen, controls,
     game::{
-        Day, Rider, Round, Solid, cat::Cat, physics, street, terrain::Terrain, workout::Workout,
-        zeppelin::Zeppelin,
+        self, Day, Rider, Round, Solid, cat::Cat, physics, street, terrain::Terrain,
+        workout::Workout, zeppelin::Zeppelin,
     },
     sensors::{
         ConnectionState, Sensors, Slot,
@@ -64,6 +65,7 @@ fn main() -> AppExit {
     let erg = std::env::args().any(|argument| argument == "erg");
     let mut arguments = std::env::args()
         .skip(1)
+        .filter(|argument| !argument.starts_with("settings="))
         .filter(|argument| !["night", "erg", "controller", "zwift"].contains(&argument.as_str()));
     let folder = PathBuf::from(arguments.next().expect("a folder for the screenshots"));
     let device = arguments.next();
@@ -72,8 +74,15 @@ fn main() -> AppExit {
         .map(|file| Workout::open(&PathBuf::from(file)).expect("a workout file"));
     let hilly = workout.is_some();
     let mut app = vpb::app();
-    // Ignores the choices of whoever plays on this computer, and never saves.
-    app.insert_resource(Round::new(Settings::default(), workout));
+    // Ignores the choices of whoever plays on this computer, and never saves
+    // over them.
+    let file =
+        std::env::args().find_map(|argument| Some(argument.strip_prefix("settings=")?.into()));
+    let mut round = game::round_with(file.map_or_else(Settings::default, Settings::load_from));
+    if hilly {
+        round = Round::new(round.settings, workout);
+    }
+    app.insert_resource(round);
     app.insert_resource(Script {
         folder,
         device,
@@ -245,9 +254,26 @@ fn play(
                 shot(&mut script, "workout");
                 script.looks = 2;
             }
-            2 if since > 6.0 => {
-                keys.press(KeyCode::Escape);
-                script.looks = 3;
+            // The first choice is the recent workouts, if there are any.
+            2 if since > 5.3 => {
+                if round.settings.recent.len() > 1 {
+                    keys.press(KeyCode::Enter);
+                    script.looks = 3;
+                } else {
+                    script.looks = 4;
+                }
+            }
+            3 if since > 5.8 => {
+                shot(&mut script, "recent");
+                script.extra += 1;
+                script.looks = 4;
+            }
+            // Back to the hills, and then to the main menu.
+            4 | 5 if since > 6.0 + 0.3 * (script.looks - 3) as f32 => {
+                if script.looks == 5 || round.settings.recent.len() > 1 {
+                    keys.press(KeyCode::Escape);
+                }
+                script.looks += 1;
             }
             _ => {}
         }
@@ -260,6 +286,22 @@ fn play(
         0 if since > 4.0 => {
             shot(&mut script, "menu");
             advance(&mut script);
+        }
+        // It may be connected since last time.
+        1 if sensors.chosen()[Slot::Trainer as usize].is_some() => {
+            let connected = sensors.in_use().iter().all(|(_, connected)| *connected);
+            if connected && since > 1.0 {
+                shot(&mut script, "reconnected");
+                // Fewer pictures than when choosing it.
+                script.shots += 1;
+                round.settings.night = script.night;
+                round.settings.erg = script.erg;
+                script.since = 0.0;
+                script.step = 11;
+            } else if since > 25.0 {
+                error!("the trainer did not connect again");
+                exit.write(AppExit::error());
+            }
         }
         1 if since > 0.5 => {
             // Not through the menu, which would save it.

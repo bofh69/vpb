@@ -263,9 +263,8 @@ pub struct Solid(pub Kind);
 #[derive(Component)]
 struct Traffic(f32);
 
-/// A new round with the choices from last time.
-fn saved_round() -> Round {
-    let mut settings = Settings::load();
+/// A new round with these choices, such as those from last time.
+pub fn round_with(mut settings: Settings) -> Round {
     let workout = settings.workout.as_ref().and_then(|path| {
         Workout::open(path)
             .inspect_err(|error| warn!("{}: {error}", path.display()))
@@ -278,7 +277,7 @@ fn saved_round() -> Round {
 }
 
 pub fn plugin(app: &mut App) {
-    app.insert_resource(saved_round())
+    app.insert_resource(round_with(Settings::load()))
         .init_resource::<Day>()
         .init_resource::<Terrain>()
         .init_resource::<scenery::Plan>()

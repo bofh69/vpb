@@ -86,7 +86,9 @@ pub async fn run(mut commands: mpsc::UnboundedReceiver<Command>, events: Events)
             Command::StartScan => {}
             Command::StopScan => {
                 scans.drain(..).for_each(|scan| scan.abort());
-                shared.radio.stop_scan().await;
+                // This waits while something is being connected to.
+                let shared = shared.clone();
+                tokio::spawn(async move { shared.radio.stop_scan().await });
             }
             Command::Connect(id) => {
                 if sessions.contains_key(&id) {

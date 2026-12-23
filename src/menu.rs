@@ -28,6 +28,11 @@ enum Action {
     Devices,
     Workout,
     ChooseFile,
+    /// Shows the list of recent workouts.
+    Recent,
+    Open(PathBuf),
+    /// Back from that list.
+    Hills,
     NoWorkout,
     Effort,
     Ftp,
@@ -97,6 +102,8 @@ struct FileDialog {
     answer: Option<Mutex<mpsc::Receiver<Option<PathBuf>>>>,
     problem: Option<String>,
     redraw: bool,
+    /// Shows the recent workouts instead.
+    recent: bool,
 }
 
 /// A choice in a menu. They are numbered from the top.
@@ -132,6 +139,7 @@ pub fn plugin(app: &mut App) {
         .insert_resource(Selected(Slot::Trainer))
         .init_resource::<FileDialog>()
         .add_message::<Activate>()
+        .add_systems(Startup, reconnect)
         .add_systems(OnEnter(Screen::Menu), (reset_cursor, main_menu).chain())
         .add_systems(OnEnter(Screen::Paused), (reset_cursor, pause_menu).chain())
         .add_systems(OnEnter(Screen::Summary), (reset_cursor, summary).chain())
@@ -164,8 +172,12 @@ fn reset_cursor(mut cursor: ResMut<Cursor>) {
     cursor.0 = 0;
 }
 
+/// Uses the same trainer and sensors as last time.
+fn reconnect(round: Res<Round>, mut sensors: ResMut<Sensors>) {
+    sensors.expect(round.settings.sensors.clone());
+}
+
 fn start_scan(mut sensors: ResMut<Sensors>) {
-    sensors.problem = None;
     // Makes the devices screen draw itself.
     sensors.revision += 1;
     sensors.scan(true);
@@ -304,10 +316,11 @@ fn main_menu_changed(
     new: Query<(), Added<Gamepad>>,
     mut gone: RemovedComponents<Gamepad>,
     round: Res<Round>,
-    mut erg: Local<bool>,
+    sensors: Res<Sensors>,
+    mut shown: Local<(bool, u32)>,
 ) -> bool {
-    let before = std::mem::replace(&mut *erg, round.settings.erg);
-    before != *erg || gone.read().count() > 0 || !new.is_empty()
+    let now = (round.settings.erg, sensors.revision);
+    std::mem::replace(&mut *shown, now) != now || gone.read().count() > 0 || !new.is_empty()
 }
 
 fn redraw_main_menu(mut commands: Commands, old: Query<Entity, With<Menu>>) {
@@ -328,7 +341,22 @@ fn main_menu(
         menu.text("VIRTUAL PAPER BOY", 46.0, Color::srgb(1.0, 0.85, 0.3));
         menu.text("Deliver to the houses with a red mat", 20.0, DIM);
         menu.item("Start the paper round", Action::NewGame);
-        menu.item("Trainer and sensors", Action::Devices);
+        let devices = sensors.in_use();
+        let missing: Vec<&str> = devices
+            .iter()
+            .filter(|(_, connected)| !connected)
+            .map(|(chosen, _)| chosen.name.as_str())
+            .collect();
+        let count = if devices.is_empty() {
+            String::new()
+        } else {
+            format!(
+                ": {} of {} connected",
+                devices.len() - missing.len(),
+                devices.len()
+            )
+        };
+        menu.item(format!("Trainer and sensors{count}"), Action::Devices);
         let hills = round
             .workout
             .as_ref()
@@ -341,6 +369,10 @@ fn main_menu(
         menu.setting(&round, Action::Effort);
         menu.setting(&round, Action::Light);
         menu.item("Quit", Action::Quit);
+        if !missing.is_empty() {
+            let names = shorten(&missing.join(", "), 42);
+            menu.text(format!("Searching for {names}"), 18.0, DIM);
+        }
         if !sensors.has_rider() {
             let how = if zwift_ride {
                 "up and down set"
@@ -483,13 +515,22 @@ fn devices(
                     shorten(&device.info.name, 24),
                     state_text(device)
                 ),
-                None => format!("{}: none chosen", slot.label()),
+                None => match &sensors.chosen()[slot as usize] {
+                    Some(chosen) => format!(
+                        "{}: {} - searching...",
+                        slot.label(),
+                        shorten(&chosen.name, 24)
+                    ),
+                    None => format!("{}: none chosen", slot.label()),
+                },
             };
             menu.item_with(text, Action::Select(slot), Some(slot));
         }
 
         let slot = selected.0;
-        let used = sensors.slot(slot).map(|device| &device.info.id);
+        let used = sensors.chosen()[slot as usize]
+            .as_ref()
+            .map(|chosen| &chosen.id);
         menu.text(format!("Choose for {}:", slot.label()), 22.0, Color::WHITE);
         let mut any = false;
         for device in sensors.devices.values() {
@@ -506,8 +547,14 @@ fn devices(
             }
         }
         if used.is_some() {
-            menu.item("Disconnect", Action::Release);
-        } else if !any {
+            let text = if sensors.slot(slot).is_some() {
+                "Disconnect"
+            } else {
+                "Forget it"
+            };
+            menu.item(text, Action::Release);
+        }
+        if sensors.slot(slot).is_none() && !any {
             let how = match slot {
                 Slot::Buttons => "Press a button on it",
                 _ => "Pedal or put on the strap",
@@ -591,15 +638,26 @@ fn take_file(mut dialog: ResMut<FileDialog>, mut round: ResMut<Round>) {
     dialog.problem = None;
     // Without a path, the dialog was cancelled.
     if let Some(path) = path {
-        match Workout::open(&path) {
-            Ok(workout) => {
-                round.workout = Some(workout);
-                round.settings.workout = Some(path);
-                round.settings.save();
-            }
-            Err(problem) => dialog.problem = Some(problem),
-        }
+        dialog.problem = use_workout(&mut round, path).err();
     }
+}
+
+fn use_workout(round: &mut Round, path: PathBuf) -> Result<(), String> {
+    round.workout = Some(Workout::open(&path)?);
+    round.settings.use_workout(path);
+    round.settings.save();
+    Ok(())
+}
+
+/// The recent workouts that can be changed to. Files may have been removed.
+fn other_workouts(round: &Round) -> Vec<(PathBuf, Workout)> {
+    round
+        .settings
+        .recent
+        .iter()
+        .filter(|path| round.settings.workout.as_ref() != Some(*path))
+        .filter_map(|path| Some((path.clone(), Workout::open(path).ok()?)))
+        .collect()
 }
 
 fn workout_screen(
@@ -617,6 +675,21 @@ fn workout_screen(
         commands.entity(menu).despawn();
     }
     let mut count = 0;
+    let recent = other_workouts(&round);
+    if dialog.recent {
+        build(&mut commands, Screen::Workout, 760.0, |menu| {
+            menu.text("RECENT WORKOUTS", 34.0, Color::srgb(1.0, 0.85, 0.3));
+            for (path, workout) in recent {
+                let minutes = workout.seconds() / 60.0;
+                let name = shorten(&workout.name, 42);
+                menu.item(format!("{name} ({minutes:.0} min)"), Action::Open(path));
+            }
+            menu.item("Back", Action::Hills);
+            count = menu.items;
+        });
+        cursor.0 = cursor.0.min(count - 1);
+        return;
+    }
     build(&mut commands, Screen::Workout, 760.0, |menu| {
         menu.text("HILLS", 34.0, Color::srgb(1.0, 0.85, 0.3));
         if let Some(workout) = &round.workout {
@@ -638,6 +711,9 @@ fn workout_screen(
                 20.0,
                 DIM,
             );
+        }
+        if !recent.is_empty() {
+            menu.item("Recent workouts...", Action::Recent);
         }
         menu.item("Choose a workout file...", Action::ChooseFile);
         if round.workout.is_some() {
@@ -665,6 +741,7 @@ fn navigate(
     controls: Res<Controls>,
     screen: Res<State<Screen>>,
     round: Res<Round>,
+    dialog: Res<FileDialog>,
     items: Query<&Item>,
     mut cursor: ResMut<Cursor>,
     mut activate: MessageWriter<Activate>,
@@ -694,6 +771,9 @@ fn navigate(
     }
     if controls.back {
         match screen.get() {
+            Screen::Workout if dialog.recent => {
+                activate.write(Activate(Action::Hills, How::Choose));
+            }
             Screen::Devices | Screen::Workout => {
                 activate.write(Activate(Action::MainMenu, How::Choose));
             }
@@ -754,10 +834,20 @@ fn act(
             Action::Devices => next.set(Screen::Devices),
             Action::Workout => {
                 dialog.problem = None;
+                dialog.recent = false;
                 next.set(Screen::Workout);
             }
             Action::ChooseFile => {
                 open_dialog(&mut dialog, round.settings.workout.clone(), &main_thread);
+            }
+            Action::Recent | Action::Hills | Action::Open(_) => {
+                dialog.problem = match action {
+                    Action::Open(path) => use_workout(&mut round, path.clone()).err(),
+                    _ => None,
+                };
+                dialog.recent = *action == Action::Recent;
+                dialog.redraw = true;
+                cursor.0 = 0;
             }
             Action::NoWorkout => {
                 round.workout = None;
@@ -800,12 +890,22 @@ fn act(
             Action::Select(slot) => selected.0 = *slot,
             Action::Use(id) => {
                 sensors.assign(selected.0, Some(id.clone()));
+                remember(&mut round, &sensors);
                 // Another Enter must not connect to the next device.
                 cursor.0 = selected.0 as usize;
             }
-            Action::Release => sensors.assign(selected.0, None),
+            Action::Release => {
+                sensors.assign(selected.0, None);
+                remember(&mut round, &sensors);
+            }
         }
     }
+}
+
+/// Saves which trainer and sensors to connect to next time.
+fn remember(round: &mut Round, sensors: &Sensors) {
+    round.settings.sensors = sensors.chosen().clone();
+    round.settings.save();
 }
 
 fn highlight(

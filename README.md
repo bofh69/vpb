@@ -38,6 +38,9 @@ few turns or put on the strap to wake a sensor up.
 - **Power, cadence and heart rate** sensors use the standard Bluetooth services.
   Without separate sensors, power and cadence come from the trainer.
 - Most trainers accept one app at a time, so close other training apps first.
+- The game remembers what you chose and connects to it again the next time. The
+  main menu shows how many of them are connected, and it keeps searching for the
+  rest, also while you ride. Choose **Forget it** for one you no longer use.
 
 **Trainer mode** in the menu decides how the trainer feels:
 
@@ -81,7 +84,11 @@ downhills, and an easy endurance pace is flat. There is a workout to try in
 - A crash costs points instead of a life, so that you can always finish.
 - The hills look steeper than the percentages say, to be easy to see.
 
-Your workout, FTP, trainer mode, ERG power, trainer resistance and light are remembered between games.
+**Recent workouts** in the same menu lists the latest ones.
+
+Your workouts, FTP, trainer mode, ERG power, trainer resistance, light, trainer and
+sensors are remembered between games, in `vpb/settings.txt` in your configuration
+folder (`~/.config` on Linux).
 
 ## Day and night
 
@@ -133,7 +140,8 @@ cargo run --example zwift_ride           # Shows which buttons are pressed on a 
 cargo run --example benchmark -- 1920x1080 night   # Measures how fast the game is drawn
 cargo run --example fake_trainer         # A pretend WiFi trainer with a rider
 cargo run --example autoplay -- /tmp "Fake trainer" examples/hills.zwo   # Plays a day, saves screenshots; add "night" for a night, "erg" for ERG mode,
-                                         # "controller" or "zwift" to use a pretend one
+                                         # "controller" or "zwift" to use a pretend one,
+                                         # "settings=<file>" to remember choices there
 ```
 
 - `src/sensors/`: Bluetooth (btleplug), WiFi (`dircon.rs`) decoding, and the Zwift
