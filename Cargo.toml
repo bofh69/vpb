@@ -1,0 +1,33 @@
+[package]
+name = "vpb"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97.1"
+description = "Virtual Paper Boy: deliver newspapers by pedalling a smart trainer"
+repository = "https://github.com/bofh69/vpb"
+license = "GPL-3.0-or-later"
+publish = false
+
+[dependencies]
+bevy = { version = "0.20.1", default-features = false, features = ["3d", "ui", "audio"] }
+btleplug = "0.13.7"
+ftms = "0.2.0"
+futures = "0.3"
+mdns-sd = "0.23.1"
+rand = "0.10"
+tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "sync", "time", "macros"] }
+uuid = "1"
+
+# Bevy is far too slow without optimisation, so always optimise dependencies.
+[profile.dev]
+opt-level = 1
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 3
+debug = false
+
+[lints.clippy]
+# Bevy's systems take what they need as arguments.
+too_many_arguments = "allow"
+type_complexity = "allow"

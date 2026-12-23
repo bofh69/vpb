@@ -1,0 +1,270 @@
+//! Plays the game by pressing its keys and saves screenshots, to check that the
+//! whole program works:
+//!
+//!     cargo run --example autoplay -- <folder> [device name]
+//!
+//! With a device name, it first waits for that trainer and uses it. Without one,
+//! it rides recklessly along the parked cars until the game is over.
+
+use std::{path::PathBuf, time::Duration};
+
+use bevy::{
+    input::InputSystems,
+    picking::PickingSettings,
+    prelude::*,
+    render::view::screenshot::{Screenshot, save_to_disk},
+};
+use vpb::{
+    Screen,
+    game::{Day, Rider, Round, Solid, street},
+    sensors::{ConnectionState, Sensors, Slot},
+};
+
+#[derive(Resource)]
+struct Script {
+    folder: PathBuf,
+    device: Option<String>,
+    step: usize,
+    since: f32,
+    shots: usize,
+    presses: usize,
+    revision: u32,
+    crashes: u32,
+    frames: u32,
+}
+
+fn main() -> AppExit {
+    let mut arguments = std::env::args().skip(1);
+    let folder = PathBuf::from(arguments.next().expect("a folder for the screenshots"));
+    let mut app = vpb::app();
+    app.insert_resource(Script {
+        folder,
+        device: arguments.next(),
+        step: 0,
+        since: 0.0,
+        shots: 0,
+        presses: 0,
+        revision: 0,
+        crashes: 0,
+        frames: 0,
+    })
+    // The real mouse must not interfere.
+    .insert_resource(PickingSettings {
+        is_enabled: false,
+        ..default()
+    })
+    .add_systems(PreUpdate, play.after(InputSystems));
+    app.run()
+}
+
+fn play(
+    mut commands: Commands,
+    real: Res<Time<Real>>,
+    mut game_time: ResMut<Time<Virtual>>,
+    mut script: ResMut<Script>,
+    mut keys: ResMut<ButtonInput<KeyCode>>,
+    screen: Res<State<Screen>>,
+    sensors: Res<Sensors>,
+    round: Res<Round>,
+    day: Res<Day>,
+    rider: Single<(&Rider, &Transform)>,
+    things: Query<(&Solid, &Transform), Without<Rider>>,
+    mut exit: MessageWriter<AppExit>,
+) {
+    keys.reset_all();
+    script.since += real.delta_secs();
+    let since = script.since;
+    let mut shot = |script: &mut Script, name: &str| {
+        let path = script
+            .folder
+            .join(format!("{:02}-{name}.png", script.shots));
+        script.shots += 1;
+        commands
+            .spawn(Screenshot::primary_window())
+            .observe(save_to_disk(path));
+    };
+    let advance = |script: &mut Script| {
+        script.step += 1;
+        script.since = 0.0;
+    };
+
+    match script.step {
+        // Models and shaders take a while to load the first time.
+        0 if since > 4.0 => {
+            shot(&mut script, "menu");
+            advance(&mut script);
+        }
+        1 if since > 0.5 => {
+            keys.press(KeyCode::ArrowDown);
+            advance(&mut script);
+        }
+        2 if since > 0.2 => {
+            keys.press(KeyCode::Enter);
+            advance(&mut script);
+        }
+        3 => {
+            let found = script.device.as_ref().is_none_or(|name| {
+                sensors
+                    .devices
+                    .values()
+                    .any(|device| device.info.name.contains(name))
+            });
+            if since > 3.0 && found {
+                shot(&mut script, "devices");
+                advance(&mut script);
+            } else if since > 20.0 {
+                error!("the trainer was not found");
+                exit.write(AppExit::error());
+            }
+        }
+        // Below the four slots are the devices that fit the trainer slot. Only
+        // the named one may be chosen: others can be somebody's real trainer.
+        4 if since > 0.2 => {
+            let Some(name) = script.device.clone() else {
+                script.step = 9;
+                return;
+            };
+            let place = sensors
+                .devices
+                .values()
+                .filter(|device| Slot::Trainer.fits(&device.info))
+                .position(|device| device.info.name.contains(&name));
+            script.presses = 4 + place.expect("it was found");
+            script.revision = sensors.revision;
+            advance(&mut script);
+        }
+        5 if since > 0.15 => {
+            if script.revision != sensors.revision {
+                error!("the list of devices changed while choosing");
+                exit.write(AppExit::error());
+            } else if script.presses > 0 {
+                script.presses -= 1;
+                script.since = 0.0;
+                keys.press(KeyCode::ArrowDown);
+            } else {
+                keys.press(KeyCode::Enter);
+                script.step = 9;
+                script.since = 0.0;
+            }
+        }
+        9 => {
+            let connected = script.device.is_none()
+                || sensors
+                    .slot(Slot::Trainer)
+                    .is_some_and(|device| device.state == ConnectionState::Connected);
+            if since > 2.0 && connected {
+                shot(&mut script, "connected");
+                advance(&mut script);
+            } else if since > 10.0 {
+                error!("the trainer did not connect");
+                exit.write(AppExit::error());
+            }
+        }
+        10 if since > 0.5 => {
+            keys.press(KeyCode::Escape);
+            advance(&mut script);
+        }
+        11 if since > 0.5 => {
+            keys.press(KeyCode::Enter);
+            advance(&mut script);
+        }
+        12 => {
+            if *screen.get() == Screen::Summary {
+                info!("result: {:?}, score {}", round.result, round.score);
+                info!("{:.0} frames per second", script.frames as f32 / since);
+                advance(&mut script);
+                return;
+            }
+            if script.device.is_some() {
+                ride(&mut keys, &round, &day, *rider, &things);
+            } else {
+                keys.press(KeyCode::ArrowRight);
+                keys.press(KeyCode::KeyW);
+            }
+            if script.device.is_none() && rider.0.crashed > 0.5 && script.crashes < 4 - round.lives
+            {
+                script.crashes = 4 - round.lives;
+                shot(&mut script, "crash");
+            }
+            script.frames += 1;
+            let z = rider.1.translation.z;
+            // The start and some of the street at normal speed, the rest faster.
+            let slow = z > -110.0 || (-330.0..-290.0).contains(&z);
+            game_time.set_relative_speed(if slow { 1.0 } else { 4.0 });
+            let places = [
+                -10.0, -45.0, -58.0, -75.0, -100.0, -300.0, -325.0, -700.0, -823.0,
+            ];
+            if places.get(script.shots - 3).is_some_and(|place| z < *place) {
+                info!(
+                    "at {z:.0}: {:.1} km/h, {:?} W, {:?} rpm, {:?} bpm",
+                    rider.0.speed * 3.6,
+                    sensors.power(),
+                    sensors.cadence(),
+                    sensors.heart_rate()
+                );
+                shot(&mut script, "ride");
+            }
+        }
+        13 if since > 1.0 => {
+            shot(&mut script, "summary");
+            advance(&mut script);
+        }
+        14 if since > 2.0 => {
+            exit.write(AppExit::Success);
+        }
+        _ => {}
+    }
+}
+
+/// Steers around obstacles, and throws to customers from the left lane.
+fn ride(
+    keys: &mut ButtonInput<KeyCode>,
+    round: &Round,
+    day: &Day,
+    (rider, at): (&Rider, &Transform),
+    things: &Query<(&Solid, &Transform), Without<Rider>>,
+) {
+    let at = at.translation;
+    // The free place closest to where throwing is easy.
+    let goal = (0..=23)
+        .map(|i| street::LEFTMOST + i as f32 * 0.5)
+        .filter(|x| {
+            things.iter().all(|(solid, thing)| {
+                let thing = thing.translation;
+                let size = solid.0.half_size();
+                solid.0 == street::Kind::Bundle
+                    || !(-26.0..4.0).contains(&(thing.z - at.z))
+                    || (thing.x - x).abs() > size.x + 0.5
+            })
+        })
+        .min_by(|a, b| (a + 2.3).abs().total_cmp(&(b + 2.3).abs()));
+    if let Some(goal) = goal {
+        if goal < at.x - 0.25 {
+            keys.press(KeyCode::ArrowLeft);
+        } else if goal > at.x + 0.25 {
+            keys.press(KeyCode::ArrowRight);
+        }
+    }
+    // Where a paper thrown now would come down.
+    let mut position = at + Vec3::Y * 1.4;
+    let mut velocity = street::throw(rider.speed);
+    let step = Duration::from_millis(16).as_secs_f32();
+    let landing = loop {
+        if let Some(landing) = street::fly(&mut position, &mut velocity, step, &round.subscribers) {
+            break landing;
+        }
+    };
+    if let street::Landing::Mailbox(lot) | street::Landing::Porch(lot) = landing
+        && round.subscribers[lot]
+        && !day.is_delivered(lot)
+        && day.papers > 0
+        && !keys.pressed(KeyCode::Space)
+        && lot != LAST_THROW.load(std::sync::atomic::Ordering::Relaxed)
+    {
+        LAST_THROW.store(lot, std::sync::atomic::Ordering::Relaxed);
+        keys.press(KeyCode::Space);
+    }
+}
+
+/// The lot last thrown to, not to throw again while the paper is in the air.
+static LAST_THROW: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(usize::MAX);

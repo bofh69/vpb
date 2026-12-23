@@ -1,0 +1,85 @@
+# Virtual Paper Boy
+
+Deliver newspapers by pedalling a smart trainer, in the spirit of the arcade
+game Paperboy. The faster you pedal, and the higher the gear, the faster the
+bike goes and the harder the trainer gets.
+
+![Riding](docs/ride.png)
+
+## Running it
+
+You need [Rust](https://rustup.rs/). On Linux, also install the libraries Bevy
+and Bluetooth use. On Debian and Ubuntu:
+
+```sh
+sudo apt install pkg-config libasound2-dev libudev-dev libdbus-1-dev libwayland-dev libxkbcommon-dev
+```
+
+Then:
+
+```sh
+cargo run
+```
+
+The first build takes a while. Plain `cargo run` is already optimised enough to
+play. Add `--release` for a build to keep.
+
+## Trainer and sensors
+
+Choose **Trainer and sensors** in the menu, pick what to connect (trainer,
+power, cadence or heart rate) and then one of the devices found for it. Pedal a
+few turns or put on the strap to wake a sensor up.
+
+- **Trainers** need the standard Fitness Machine Service (FTMS), over Bluetooth
+  or over WiFi with Wahoo's Direct Connect protocol. A trainer reachable both
+  ways is listed twice.
+- **Power, cadence and heart rate** sensors use the standard Bluetooth services.
+  Without separate sensors, power and cadence come from the trainer.
+- Most trainers accept one app at a time, so close other training apps first.
+
+The trainer runs in target power (ERG) mode. The game works out what the road
+would demand at your cadence and gear and sets that, between 25 and 600 W.
+**Trainer resistance** in the menu scales it.
+
+Without a trainer or sensor, you can play with the keyboard.
+
+## Playing
+
+| Key | |
+|---|---|
+| Left / Right (or A / D) | Steer |
+| Up / Down | Shift up / down |
+| Space | Throw a paper to the left |
+| Shift | Brake |
+| Esc or P | Pause |
+| W / S | Pedal faster / slower, only without a trainer or sensor |
+
+- Customers have a red mat and a mailbox with a red flag. They turn blue when
+  the paper has arrived. The mailbox gives 250 points and the mat 100.
+- The paper keeps the bike's speed, so throw early. From the left lane it
+  reaches the mat. From the right lane it falls short, and from the pavement it
+  can go through the window.
+- Customers who get no paper, or a broken window, cancel. Serve everybody and
+  you get new ones.
+- Boxes on the road have more papers.
+- Crashing costs a life. There are seven days, each with more in the way.
+
+## Development
+
+```sh
+cargo test
+cargo run --example scan                 # Lists the trainers and sensors it finds
+cargo run --example fake_trainer         # A pretend WiFi trainer with a rider
+cargo run --example autoplay -- /tmp "Fake trainer"   # Plays a day, saves screenshots
+```
+
+- `src/sensors/`: Bluetooth (btleplug), WiFi (`dircon.rs`) and decoding. Runs on
+  its own thread.
+- `src/game/`: the street's rules, speed and load, graphics and HUD.
+- `src/menu.rs`: the menus.
+
+## Licence
+
+GPL-3.0-or-later. The models and sounds are CC0, by Kay Lousberg and Kenney; see
+[assets/CREDITS.md](assets/CREDITS.md). The WiFi protocol was implemented from
+the [unofficial specification](https://github.com/elfrances/wahoo-fitness-tnp).
