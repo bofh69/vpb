@@ -1,11 +1,12 @@
 //! Plays the game by pressing its keys and saves screenshots, to check that the
 //! whole program works:
 //!
-//!     cargo run --example autoplay -- <folder> [device name] [workout file] [night] [erg] [controller | zwift] [settings=<file>]
+//!     cargo run --example autoplay -- <folder> [device name] [workout file] [night] [erg] [controller | zwift] [opening] [settings=<file>]
 //!
 //! With a device name, it first waits for that trainer and uses it.
 //! With a workout it also rides away from dogs, without one it ignores them.
 //! With a settings file it also remembers its choices there, and uses them the next time.
+//! With "opening" it begins as the real program does, but in a window.
 //! Without a device name it rides recklessly along the parked cars until the game is over.
 
 use std::{path::PathBuf, time::Duration};
@@ -28,6 +29,7 @@ use vpb::{
         self, Day, Rider, Round, Solid, cat::Cat, physics, street, terrain::Terrain,
         workout::Workout, zeppelin::Zeppelin,
     },
+    opening::{self, Opening},
     sensors::{
         ConnectionState, Sensors, Slot,
         ride::{self, RideButtons},
@@ -66,7 +68,9 @@ fn main() -> AppExit {
     let mut arguments = std::env::args()
         .skip(1)
         .filter(|argument| !argument.starts_with("settings="))
-        .filter(|argument| !["night", "erg", "controller", "zwift"].contains(&argument.as_str()));
+        .filter(|argument| {
+            !["night", "erg", "controller", "zwift", "opening"].contains(&argument.as_str())
+        });
     let folder = PathBuf::from(arguments.next().expect("a folder for the screenshots"));
     let device = arguments.next();
     let workout = arguments
@@ -111,7 +115,14 @@ fn main() -> AppExit {
         is_enabled: false,
         ..default()
     });
-    let play = play.after(InputSystems).before(controls::read);
+    if std::env::args().any(|argument| argument == "opening") {
+        app.add_plugins(opening::plugin)
+            .add_systems(PreUpdate, watch.after(InputSystems).before(controls::read));
+    }
+    let play = play
+        .run_if(not(resource_exists::<Opening>))
+        .after(InputSystems)
+        .before(controls::read);
     if std::env::args().any(|argument| argument == "controller") {
         app.add_systems(Startup, plug_in)
             .add_systems(PreUpdate, (play, use_controller).chain());
@@ -121,6 +132,31 @@ fn main() -> AppExit {
         app.add_systems(PreUpdate, play);
     }
     app.run()
+}
+
+/// Takes pictures of the opening, and checks that nothing can be chosen yet.
+fn watch(
+    mut commands: Commands,
+    opening: Option<Res<Opening>>,
+    script: Res<Script>,
+    screen: Res<State<Screen>>,
+    mut keys: ResMut<ButtonInput<KeyCode>>,
+    mut taken: Local<usize>,
+) {
+    let Some(opening) = opening else {
+        return;
+    };
+    assert_eq!(*screen.get(), Screen::Menu);
+    keys.reset_all();
+    keys.press(KeyCode::Enter);
+    let times = [1.0, 2.05, 2.5, 2.95, 3.3, 3.6, 3.9];
+    if times.get(*taken).is_some_and(|at| opening.seconds > *at) {
+        let path = script.folder.join(format!("opening-{}.png", *taken));
+        commands
+            .spawn(Screenshot::primary_window())
+            .observe(save_to_disk(path));
+        *taken += 1;
+    }
 }
 
 #[derive(Resource)]

@@ -3,6 +3,7 @@
 pub mod controls;
 pub mod game;
 pub mod menu;
+pub mod opening;
 pub mod sensors;
 pub mod settings;
 

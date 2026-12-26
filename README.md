@@ -23,6 +23,8 @@ Then:
 cargo run
 ```
 
+The game fills the whole screen. Choose **Quit** in the menu to leave it.
+
 The first build takes a while. Plain `cargo run` is already optimised enough to
 play. Add `--release` for a build to keep.
 

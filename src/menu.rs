@@ -10,6 +10,7 @@ use bevy::{
     picking::events::{PointerClick, PointerMove},
     prelude::*,
     tasks::AsyncComputeTaskPool,
+    window::{PrimaryWindow, WindowMode},
 };
 
 use crate::{
@@ -160,6 +161,7 @@ pub fn plugin(app: &mut App) {
                     .chain()
                     .run_if(in_state(Screen::Workout)),
                 live_values.run_if(in_state(Screen::Devices)),
+                make_room.run_if(resource_changed::<FileDialog>),
                 highlight,
             )
                 .chain(),
@@ -594,6 +596,22 @@ fn live_values(
         if text.0 != new {
             text.0 = new;
         }
+    }
+}
+
+/// Leaves full screen while the file dialog is open, as it could end up behind.
+fn make_room(
+    dialog: Res<FileDialog>,
+    mut window: Single<&mut Window, With<PrimaryWindow>>,
+    mut before: Local<Option<WindowMode>>,
+) {
+    if dialog.answer.is_some() {
+        if before.is_none() && window.mode != WindowMode::Windowed {
+            *before = Some(window.mode);
+            window.mode = WindowMode::Windowed;
+        }
+    } else if let Some(mode) = before.take() {
+        window.mode = mode;
     }
 }
 
