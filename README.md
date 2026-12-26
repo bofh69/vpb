@@ -25,7 +25,7 @@ cargo run
 
 The game fills the whole screen. Choose **Quit** in the menu to leave it.
 **Credits** lists all the libraries it uses and their licences. After changing
-`Cargo.lock`, update that list with `scripts/licenses.sh`.
+`Cargo.lock`, update that list and the full texts with `scripts/licenses.py`.
 
 The first build takes a while. Plain `cargo run` is already optimised enough to
 play. Add `--release` for a build to keep.
@@ -167,4 +167,10 @@ How a Zwift Ride talks was learnt from
 [BikeControl](https://github.com/OpenBikeControl/bikecontrol),
 [RideToWoosh](https://github.com/TheInGoF/RideToWoosh) and
 [zwiftControlsOnMyWhoosh](https://github.com/hermanvest/zwiftControlsOnMyWhoosh);
-no code is copied from them.
+no code is copied from them. The lighting in `src/game/shading.wesl` partly
+follows [Bevy](https://github.com/bevyengine/bevy)'s shaders, which are MIT or
+Apache-2.0.
+
+[assets/LICENSES.txt](assets/LICENSES.txt) has the full licence texts of all
+libraries. Keep it, `LICENSE` and the `assets` folder with the program if you
+pass on a built copy, and say where its source code is.

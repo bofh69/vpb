@@ -1,6 +1,10 @@
 // Matte surfaces lit by the sun, the sky and the lamps. It replaces Bevy's
 // render/pbr.wesl, and does without the reflections that these models do not
 // need but that take most of the time to draw.
+//
+// How it reads the lamps, spotlights and shadows follows Bevy's own shaders in
+// bevy_pbr (https://github.com/bevyengine/bevy), by Bevy's contributors, which
+// are licensed under MIT or Apache-2.0. Those texts are in assets/LICENSES.txt.
 
 import package::render::{
     clustered_forward as clustering,

@@ -1,6 +1,6 @@
 //! Who made what the game is built from, and the licences.
 
-/// Made by `scripts/licenses.sh`.
+/// Made by `scripts/licenses.py`.
 const LIBRARIES: &str = include_str!("licenses.tsv");
 
 /// What is not a library: what it is, by whom, and its licence.
@@ -19,6 +19,7 @@ pub fn lines() -> Vec<String> {
     let row = |name: &str, license: &str| format!("{name:COLUMN$}{license}");
     let mut lines = vec![
         row("Virtual Paper Boy", env!("CARGO_PKG_LICENSE")),
+        "The full licence texts are in assets/LICENSES.txt".into(),
         String::new(),
         "GRAPHICS, SOUNDS AND FONT".into(),
     ];
@@ -68,7 +69,24 @@ mod tests {
         used.sort();
         listed.sort();
         assert!(used.len() > 100);
-        assert_eq!(listed, used, "run scripts/licenses.sh");
+        assert_eq!(listed, used, "run scripts/licenses.py");
+    }
+
+    #[test]
+    fn all_licence_texts_are_there() {
+        let all = include_str!("../assets/LICENSES.txt");
+        let texts = all.lines().filter(|line| line.starts_with("TEXT ")).count();
+        for library in LIBRARIES.lines() {
+            let start = library.replace('\t', " | ") + " | ";
+            let numbers = all
+                .lines()
+                .find_map(|line| line.strip_prefix(&start))
+                .unwrap_or_else(|| panic!("{library}: run scripts/licenses.py"));
+            for number in numbers.split(", ") {
+                let number: usize = number.parse().expect("a number");
+                assert!((1..=texts).contains(&number), "{library}");
+            }
+        }
     }
 
     #[test]
