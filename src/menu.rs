@@ -7,6 +7,7 @@ use std::{
 
 use bevy::{
     ecs::system::NonSendMarker,
+    input::mouse::{AccumulatedMouseScroll, MouseScrollUnit},
     picking::events::{PointerClick, PointerMove},
     prelude::*,
     tasks::AsyncComputeTaskPool,
@@ -16,6 +17,7 @@ use bevy::{
 use crate::{
     Screen,
     controls::Controls,
+    credits,
     game::{DAYS, Round, terrain, workout::Workout},
     sensors::{ConnectionState, Device, DeviceId, Sensors, Slot, ride::RideButtons},
     settings,
@@ -41,6 +43,7 @@ enum Action {
     Light,
     Mode,
     ErgPower,
+    Credits,
     MainMenu,
     Quit,
     Select(Slot),
@@ -128,6 +131,26 @@ struct Menu;
 #[derive(Component)]
 struct Live(Slot);
 
+/// The list on the credits screen.
+#[derive(Component)]
+struct Scroll {
+    lines: Vec<String>,
+    /// The first line shown.
+    top: f32,
+    /// How long up or down has been held, in seconds.
+    held: f32,
+}
+
+/// Shows which lines are seen.
+#[derive(Component)]
+struct Place;
+
+/// How many lines are shown at a time, and how many pass in a second.
+const LINES: usize = 20;
+const SCROLL_SPEED: f32 = 40.0;
+/// How long to hold before it scrolls by itself, in seconds.
+const HOLD: f32 = 0.35;
+
 const BUTTON: Color = Color::srgb(0.13, 0.17, 0.23);
 const HIGHLIGHT: Color = Color::srgb(0.8, 0.25, 0.15);
 const CHOSEN: Color = Color::srgb(0.2, 0.32, 0.48);
@@ -147,6 +170,7 @@ pub fn plugin(app: &mut App) {
         .add_systems(OnEnter(Screen::Devices), (reset_cursor, start_scan))
         .add_systems(OnExit(Screen::Devices), stop_scan)
         .add_systems(OnEnter(Screen::Workout), reset_cursor)
+        .add_systems(OnEnter(Screen::Credits), (reset_cursor, credits_screen))
         .add_systems(
             Update,
             (
@@ -161,6 +185,7 @@ pub fn plugin(app: &mut App) {
                     .chain()
                     .run_if(in_state(Screen::Workout)),
                 live_values.run_if(in_state(Screen::Devices)),
+                scroll.run_if(in_state(Screen::Credits)),
                 make_room.run_if(resource_changed::<FileDialog>),
                 highlight,
             )
@@ -370,6 +395,7 @@ fn main_menu(
         }
         menu.setting(&round, Action::Effort);
         menu.setting(&round, Action::Light);
+        menu.item("Credits", Action::Credits);
         menu.item("Quit", Action::Quit);
         if !missing.is_empty() {
             let names = shorten(&missing.join(", "), 42);
@@ -417,6 +443,72 @@ fn main_menu(
             menu.text(line, 18.0, DIM);
         }
     });
+}
+
+fn credits_screen(mut commands: Commands) {
+    build(&mut commands, Screen::Credits, 1120.0, |menu| {
+        menu.text("CREDITS", 34.0, Color::srgb(1.0, 0.85, 0.3));
+        let font = TextFont {
+            font_size: FontSize::Px(17.0),
+            ..default()
+        };
+        menu.panel.spawn((
+            Scroll {
+                lines: credits::lines(),
+                top: 0.0,
+                held: 0.0,
+            },
+            Text::default(),
+            TextLayout::no_wrap(),
+            font.clone(),
+            Node {
+                width: percent(100),
+                ..default()
+            },
+        ));
+        menu.panel
+            .spawn((Place, Text::default(), font, TextColor(DIM)));
+        menu.item("Back", Action::MainMenu);
+    });
+}
+
+/// Up and down go one line, or many when held. Left and right turn the page.
+fn scroll(
+    time: Res<Time<Real>>,
+    controls: Res<Controls>,
+    wheel: Res<AccumulatedMouseScroll>,
+    list: Single<(&mut Scroll, &mut Text)>,
+    mut place: Single<&mut Text, (With<Place>, Without<Scroll>)>,
+) {
+    let (mut list, mut text) = list.into_inner();
+    let press = |more: bool, less: bool| f32::from(more) - f32::from(less);
+    let mut by = press(controls.down, controls.up);
+    by += press(controls.right, controls.left) * LINES as f32;
+    by -= match wheel.unit {
+        MouseScrollUnit::Line => wheel.delta.y * 3.0,
+        MouseScrollUnit::Pixel => wheel.delta.y / 20.0,
+    };
+    list.held = if controls.scroll == 0.0 {
+        0.0
+    } else {
+        list.held + time.delta_secs()
+    };
+    if list.held > HOLD {
+        by -= controls.scroll * SCROLL_SPEED * time.delta_secs();
+    }
+    let last = list.lines.len().saturating_sub(LINES);
+    list.top = (list.top + by).clamp(0.0, last as f32);
+    let top = list.top.round() as usize;
+    let end = (top + LINES).min(list.lines.len());
+    let shown = list.lines[top..end].join("\n");
+    if text.0 != shown {
+        text.0 = shown;
+        place.0 = format!(
+            "{} to {end} of {}      Up/Down: scroll      Left/Right: turn the page",
+            top + 1,
+            list.lines.len()
+        );
+    }
 }
 
 fn pause_menu(mut commands: Commands) {
@@ -792,7 +884,7 @@ fn navigate(
             Screen::Workout if dialog.recent => {
                 activate.write(Activate(Action::Hills, How::Choose));
             }
-            Screen::Devices | Screen::Workout => {
+            Screen::Devices | Screen::Workout | Screen::Credits => {
                 activate.write(Activate(Action::MainMenu, How::Choose));
             }
             Screen::Paused => {
@@ -901,6 +993,7 @@ fn act(
                     }
                 }
             }
+            Action::Credits => next.set(Screen::Credits),
             Action::MainMenu => next.set(Screen::Menu),
             Action::Quit => {
                 exit.write(AppExit::Success);
@@ -953,6 +1046,59 @@ mod tests {
         assert_eq!(step(150, How::More, 25, range()), 150);
         assert_eq!(step(150, How::Choose, 25, range()), 50);
         assert_eq!(step(50, How::Less, 25, range()), 50);
+    }
+
+    #[test]
+    fn the_credits_scroll_to_both_ends() {
+        use std::time::Duration;
+
+        let mut app = App::new();
+        app.init_resource::<Time<Real>>()
+            .init_resource::<Controls>()
+            .init_resource::<AccumulatedMouseScroll>()
+            .add_systems(Startup, credits_screen)
+            .add_systems(Update, scroll);
+        let mut go = |controls: Controls, frames: usize| {
+            app.insert_resource(controls);
+            for _ in 0..frames {
+                app.world_mut()
+                    .resource_mut::<Time<Real>>()
+                    .advance_by(Duration::from_millis(20));
+                app.update();
+            }
+            let world = app.world_mut();
+            let mut texts = world.query_filtered::<&Text, With<Scroll>>();
+            texts.single(world).expect("one list").0.clone()
+        };
+        let nothing = Controls::default;
+        let lines = credits::lines();
+        let page = |top: usize| lines[top..top + LINES].join("\n");
+        assert_eq!(go(nothing(), 1), page(0));
+        let up = Controls {
+            up: true,
+            ..default()
+        };
+        assert_eq!(go(up, 1), page(0));
+        let down = Controls {
+            down: true,
+            ..default()
+        };
+        assert_eq!(go(down, 1), page(1));
+        let right = Controls {
+            right: true,
+            ..default()
+        };
+        assert_eq!(go(right, 1), page(1 + LINES));
+        let hold = Controls {
+            scroll: -1.0,
+            ..default()
+        };
+        assert_eq!(go(hold, 2000), page(lines.len() - LINES));
+        let hold = Controls {
+            scroll: 1.0,
+            ..default()
+        };
+        assert_eq!(go(hold, 2000), page(0));
     }
 
     #[test]

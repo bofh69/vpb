@@ -1,6 +1,7 @@
 //! Virtual Paper Boy: deliver newspapers by pedalling a smart trainer.
 
 pub mod controls;
+pub mod credits;
 pub mod game;
 pub mod menu;
 pub mod opening;
@@ -16,6 +17,7 @@ pub enum Screen {
     Devices,
     /// Choosing a workout.
     Workout,
+    Credits,
     /// Builds the street, then goes straight on to `Riding`.
     NewDay,
     Riding,

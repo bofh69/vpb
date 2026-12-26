@@ -24,6 +24,8 @@ cargo run
 ```
 
 The game fills the whole screen. Choose **Quit** in the menu to leave it.
+**Credits** lists all the libraries it uses and their licences. After changing
+`Cargo.lock`, update that list with `scripts/licenses.sh`.
 
 The first build takes a while. Plain `cargo run` is already optimised enough to
 play. Add `--release` for a build to keep.

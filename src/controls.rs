@@ -33,6 +33,8 @@ pub struct Controls {
     pub down: bool,
     pub left: bool,
     pub right: bool,
+    /// From -1 for down to 1 for up, for as long as it is held.
+    pub scroll: f32,
     pub choose: bool,
     pub back: bool,
 }
@@ -68,10 +70,12 @@ pub fn read(
         held([KeyCode::ArrowRight, KeyCode::KeyD]) - held([KeyCode::ArrowLeft, KeyCode::KeyA]);
     let mut cadence = held([KeyCode::KeyW; 2]) - held([KeyCode::KeyS; 2]);
     let mut brake = held([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
+    let mut scroll = held([KeyCode::ArrowUp; 2]) - held([KeyCode::ArrowDown; 2]);
     let mut furthest = [0.0_f32; 4];
     for pad in &pads {
         steer += live(pad.left_stick().x) + pad.dpad().x;
         cadence += live(pad.right_stick().y);
+        scroll += live(pad.left_stick().y) + pad.dpad().y;
         brake = brake
             .max(live(pad.get(Button::LeftTrigger2).unwrap_or(0.0)))
             .max(f32::from(pad.pressed(Button::East)));
@@ -84,6 +88,7 @@ pub fn read(
     let ride_held = |button: u32| f32::from(ride.held(button));
     steer += ride_held(ride::RIGHT) - ride_held(ride::LEFT) + ride.steer();
     cadence += ride_held(ride::UP) - ride_held(ride::DOWN);
+    scroll += ride_held(ride::UP) - ride_held(ride::DOWN);
     brake = brake.max(ride.brake());
 
     let mut stick = [false; 4];
@@ -128,6 +133,7 @@ pub fn read(
             || pad_pressed(Button::DPadRight)
             || stick[3]
             || ride_pressed(ride::RIGHT),
+        scroll: scroll.clamp(-1.0, 1.0),
         choose: keys.any_just_pressed([KeyCode::Enter, KeyCode::NumpadEnter])
             || pad_pressed(Button::South)
             || ride_pressed(ride::A),
